@@ -126,6 +126,13 @@ impl Emulator {
     }
 
     pub fn screen(&self) -> Screen {
+        let mut screen = Screen::default();
+        self.screen_into(&mut screen);
+        screen
+    }
+
+    /// Like [`Self::screen`] but reuses `screen`'s allocation.
+    pub fn screen_into(&self, screen: &mut Screen) {
         let content = self.term.renderable_content();
         let cols = self.term.columns();
         let rows = self.term.screen_lines();
@@ -140,7 +147,12 @@ impl Emulator {
             underline: false,
             spacer: false,
         };
-        let mut cells = vec![blank; cols * rows];
+        screen.cols = cols;
+        screen.rows = rows;
+        screen.background = to_array(background);
+        let cells = &mut screen.cells;
+        cells.clear();
+        cells.resize(cols * rows, blank);
         let offset = content.display_offset as i32;
 
         for indexed in content.display_iter {
@@ -186,13 +198,6 @@ impl Emulator {
                 .unwrap_or(self.palette.cursor);
             cell.fg = cell.bg;
             cell.bg = to_array(cursor_color);
-        }
-
-        Screen {
-            cols,
-            rows,
-            background: to_array(background),
-            cells,
         }
     }
 }
@@ -249,6 +254,19 @@ mod tests {
         let screen = emu.screen();
         let palette = Palette::default();
         assert_eq!(screen.cells[1].bg, to_array(palette.cursor));
+    }
+
+    #[test]
+    fn screen_into_reuses_and_resizes_the_buffer() {
+        let mut emu = Emulator::new(10, 2);
+        let mut screen = Screen::default();
+        emu.feed(b"abc");
+        emu.screen_into(&mut screen);
+        assert_eq!(row_text(&screen, 0), "abc");
+        emu.resize(4, 3);
+        emu.screen_into(&mut screen);
+        assert_eq!(screen.cells.len(), 12);
+        assert_eq!((screen.cols, screen.rows), (4, 3));
     }
 
     #[test]

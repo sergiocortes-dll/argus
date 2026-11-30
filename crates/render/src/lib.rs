@@ -129,7 +129,8 @@ impl Renderer {
         self.text.set_scale(scale);
     }
 
-    pub fn render(&mut self, grid: GridFrame<'_>) -> Result<()> {
+    /// Returns whether a frame reached the screen; `false` means it should be retried.
+    pub fn render(&mut self, grid: GridFrame<'_>) -> Result<bool> {
         let (width, height) = (self.config.width, self.config.height);
         build_rects(
             &grid,
@@ -148,15 +149,19 @@ impl Renderer {
             grid.cells,
         )?;
 
-        let (frame, suboptimal) = match self.surface.get_current_texture() {
+        let texture = self.surface.get_current_texture();
+        if !matches!(texture, wgpu::CurrentSurfaceTexture::Success(_)) {
+            log::debug!("surface texture: {texture:?}");
+        }
+        let (frame, suboptimal) = match texture {
             wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 self.surface.configure(&self.device, &self.config);
-                return Ok(());
+                return Ok(false);
             }
             wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-                return Ok(());
+                return Ok(false);
             }
             wgpu::CurrentSurfaceTexture::Validation => anyhow::bail!("surface validation error"),
         };
@@ -196,7 +201,7 @@ impl Renderer {
         if suboptimal {
             self.surface.configure(&self.device, &self.config);
         }
-        Ok(())
+        Ok(true)
     }
 }
 

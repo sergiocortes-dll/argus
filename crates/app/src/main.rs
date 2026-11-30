@@ -1,9 +1,14 @@
+mod frame;
+
 use std::sync::Arc;
+use std::time::Instant;
 
 use anyhow::Result;
+use frame::{FramePacer, Pace};
 use render::{FontConfig, GridCell, GridFrame, Renderer};
 use terminal_infra::{
-    Emulator, Key, Mods, NamedKey, Pty, PtyEvent, PtyGrid, ScreenCell, ShellCommand, encode_key,
+    Emulator, Key, Mods, NamedKey, Pty, PtyEvent, PtyGrid, Screen, ScreenCell, ShellCommand,
+    encode_key,
 };
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, KeyEvent, WindowEvent};
@@ -22,9 +27,22 @@ struct App {
     renderer: Option<Renderer>,
     pty: Option<Pty>,
     emulator: Emulator,
+    screen: Screen,
+    /// Cells of the last presented frame.
     cells: Vec<GridCell>,
+    next_cells: Vec<GridCell>,
+    /// Present the next frame even if the cells did not change (resize, lost frame).
+    force: bool,
+    pacer: FramePacer,
+    stats: Stats,
     mods: Mods,
-    frames: u64,
+}
+
+#[derive(Default)]
+struct Stats {
+    presented: u64,
+    skipped: u64,
+    outputs: u64,
 }
 
 impl App {
@@ -35,9 +53,13 @@ impl App {
             renderer: None,
             pty: None,
             emulator: Emulator::new(80, 24),
+            screen: Screen::default(),
             cells: Vec::new(),
+            next_cells: Vec::new(),
+            force: true,
+            pacer: FramePacer::new(None),
+            stats: Stats::default(),
             mods: Mods::default(),
-            frames: 0,
         }
     }
 
@@ -109,23 +131,44 @@ impl App {
         {
             window.set_title(&format!("{title} — Argus"));
         }
-        self.request_redraw();
+        self.stats.outputs += 1;
+        self.pacer.mark_dirty();
     }
 
     fn draw(&mut self) -> Result<()> {
-        let screen = self.emulator.screen();
-        self.cells.clear();
-        self.cells.extend(screen.cells.iter().map(to_grid_cell));
+        self.pacer.frame_drawn(Instant::now());
         let Some(renderer) = &mut self.renderer else {
             return Ok(());
         };
-        renderer.render(GridFrame {
-            cols: screen.cols,
-            background: screen.background,
-            cells: &self.cells,
+        self.emulator.screen_into(&mut self.screen);
+        self.next_cells.clear();
+        self.next_cells
+            .extend(self.screen.cells.iter().map(to_grid_cell));
+        if !self.force && self.next_cells == self.cells {
+            self.stats.skipped += 1;
+            return Ok(());
+        }
+        let presented = renderer.render(GridFrame {
+            cols: self.screen.cols,
+            background: self.screen.background,
+            cells: &self.next_cells,
         })?;
-        self.frames += 1;
-        match self.frames {
+        if !presented {
+            self.force = true;
+            let minimized = self
+                .window
+                .as_ref()
+                .and_then(|w| w.is_minimized())
+                .unwrap_or(false);
+            if !minimized {
+                self.pacer.mark_dirty();
+            }
+            return Ok(());
+        }
+        self.force = false;
+        std::mem::swap(&mut self.cells, &mut self.next_cells);
+        self.stats.presented += 1;
+        match self.stats.presented {
             1 => diag::checkpoint("first frame"),
             100 => diag::checkpoint("frame 100"),
             500 => diag::checkpoint("frame 500"),
@@ -139,6 +182,12 @@ impl App {
         if let Some(window) = &self.window {
             window.request_redraw();
         }
+    }
+
+    /// Geometry changes redraw right away instead of waiting for the pacer.
+    fn redraw_now(&mut self) {
+        self.force = true;
+        self.request_redraw();
     }
 }
 
@@ -161,6 +210,11 @@ impl ApplicationHandler<AppEvent> for App {
         };
         let size = window.inner_size();
         let scale = window.scale_factor() as f32;
+        self.pacer.set_refresh(
+            window
+                .current_monitor()
+                .and_then(|m| m.refresh_rate_millihertz()),
+        );
         let init = Renderer::new(
             window.clone(),
             size.width,
@@ -180,7 +234,27 @@ impl ApplicationHandler<AppEvent> for App {
         self.resize_grid();
         self.spawn_shell();
         diag::checkpoint("shell spawned");
-        self.request_redraw();
+        self.redraw_now();
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        match self.pacer.poll(Instant::now()) {
+            Pace::Idle => event_loop.set_control_flow(ControlFlow::Wait),
+            Pace::DrawNow => {
+                event_loop.set_control_flow(ControlFlow::Wait);
+                self.request_redraw();
+            }
+            Pace::WaitUntil(due) => event_loop.set_control_flow(ControlFlow::WaitUntil(due)),
+        }
+    }
+
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        let Stats {
+            presented,
+            skipped,
+            outputs,
+        } = self.stats;
+        log::info!("frames presented {presented}, skipped {skipped}, pty outputs {outputs}");
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: AppEvent) {
@@ -210,15 +284,23 @@ impl ApplicationHandler<AppEvent> for App {
                     renderer.resize(size.width, size.height);
                 }
                 self.resize_grid();
-                self.request_redraw();
+                self.redraw_now();
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 if let Some(renderer) = &mut self.renderer {
                     renderer.set_scale(scale_factor as f32);
                 }
+                if let Some(window) = &self.window {
+                    self.pacer.set_refresh(
+                        window
+                            .current_monitor()
+                            .and_then(|m| m.refresh_rate_millihertz()),
+                    );
+                }
                 self.resize_grid();
-                self.request_redraw();
+                self.redraw_now();
             }
+            WindowEvent::Occluded(false) => self.redraw_now(),
             WindowEvent::RedrawRequested => {
                 if let Err(e) = self.draw() {
                     log::error!("render: {e:#}");
