@@ -11,6 +11,7 @@ use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseButton as WinitButton, MouseScrollDelta};
 
 use crate::App;
+use crate::clipboard::ClipboardAction;
 
 const MULTI_CLICK: Duration = Duration::from_millis(400);
 const WHEEL_LINES: f32 = 3.0;
@@ -20,10 +21,18 @@ pub(crate) struct Pointer {
     position: PhysicalPosition<f64>,
     /// Button held while reporting to the program, for drag reports.
     held: Option<MouseButton>,
-    selecting: bool,
+    drag: Option<Drag>,
     last_cell: Option<(usize, usize)>,
     clicks: Clicks,
     wheel_pixels: f64,
+}
+
+/// Left button held for a local selection.
+struct Drag {
+    origin: CellHit,
+    /// A single click selects nothing until the pointer leaves the pressed cell, so a click
+    /// to focus the window cannot leave a one-cell selection that turns Ctrl+C into copy.
+    started: bool,
 }
 
 #[derive(Default)]
@@ -62,10 +71,19 @@ impl App {
             }
             return;
         }
-        if self.pointer.selecting {
-            self.emulator.extend_selection(grid_pos(hit));
-            self.pacer.mark_dirty();
+        let Some(drag) = &mut self.pointer.drag else {
+            return;
+        };
+        if !drag.started {
+            if (hit.col, hit.row) == (drag.origin.col, drag.origin.row) {
+                return;
+            }
+            drag.started = true;
+            self.emulator
+                .start_selection(SelectionKind::Simple, grid_pos(drag.origin));
         }
+        self.emulator.extend_selection(grid_pos(hit));
+        self.pacer.mark_dirty();
     }
 
     pub(crate) fn on_mouse_button(&mut self, state: ElementState, button: WinitButton) {
@@ -86,6 +104,15 @@ impl App {
             self.send_mouse(Some(button), action, hit);
             return;
         }
+        if button == MouseButton::Right && pressed {
+            let action = if self.emulator.has_selection() {
+                ClipboardAction::Copy
+            } else {
+                ClipboardAction::Paste
+            };
+            self.clipboard_action(action);
+            return;
+        }
         if button != MouseButton::Left {
             return;
         }
@@ -94,10 +121,18 @@ impl App {
                 .pointer
                 .clicks
                 .register(Instant::now(), hit.col, hit.row);
-            self.emulator.start_selection(kind, grid_pos(hit));
-            self.pointer.selecting = true;
+            let started = kind != SelectionKind::Simple;
+            if started {
+                self.emulator.start_selection(kind, grid_pos(hit));
+            } else {
+                self.emulator.clear_selection();
+            }
+            self.pointer.drag = Some(Drag {
+                origin: hit,
+                started,
+            });
         } else {
-            self.pointer.selecting = false;
+            self.pointer.drag = None;
         }
         self.pacer.mark_dirty();
     }

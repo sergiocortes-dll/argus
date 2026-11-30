@@ -28,6 +28,14 @@ impl ShellCommand {
         self
     }
 
+    /// PowerShell's line editor pastes on Ctrl+V itself, keeping multi-line pastes unexecuted.
+    pub fn pastes_on_ctrl_v(&self) -> bool {
+        let stem = Path::new(&self.program)
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_ascii_lowercase());
+        matches!(stem.as_deref(), Some("pwsh" | "powershell"))
+    }
+
     /// pwsh, then Windows PowerShell on Windows; `$SHELL`, then `/bin/sh` elsewhere.
     pub fn default_shell() -> Self {
         if cfg!(windows) {
@@ -55,4 +63,17 @@ fn find_in_path(name: &str) -> Option<PathBuf> {
 
 fn is_file(path: &Path) -> bool {
     path.metadata().is_ok_and(|m| m.is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_powershell_pastes_on_ctrl_v() {
+        assert!(ShellCommand::new("powershell.exe").pastes_on_ctrl_v());
+        assert!(ShellCommand::new(r"C:\Program Files\PowerShell\7\PWSH.EXE").pastes_on_ctrl_v());
+        assert!(!ShellCommand::new("cmd.exe").pastes_on_ctrl_v());
+        assert!(!ShellCommand::new("/bin/bash").pastes_on_ctrl_v());
+    }
 }

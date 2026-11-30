@@ -51,6 +51,7 @@ impl Mods {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct InputModes {
     pub app_cursor: bool,
+    pub bracketed_paste: bool,
 }
 
 pub fn encode_key(key: &Key<'_>, mods: Mods, modes: InputModes) -> Option<Vec<u8>> {
@@ -245,7 +246,10 @@ mod tests {
     #[test]
     fn arrows_follow_cursor_mode_and_modifiers() {
         assert_eq!(named(NamedKey::Up, NONE), b"\x1b[A");
-        let app = InputModes { app_cursor: true };
+        let app = InputModes {
+            app_cursor: true,
+            ..InputModes::default()
+        };
         assert_eq!(
             encode_key(&Key::Named(NamedKey::Up), NONE, app).unwrap(),
             b"\x1bOA"

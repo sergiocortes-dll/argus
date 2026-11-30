@@ -138,8 +138,10 @@ impl Emulator {
     }
 
     pub fn input_modes(&self) -> InputModes {
+        let mode = self.term.mode();
         InputModes {
-            app_cursor: self.term.mode().contains(TermMode::APP_CURSOR),
+            app_cursor: mode.contains(TermMode::APP_CURSOR),
+            bracketed_paste: mode.contains(TermMode::BRACKETED_PASTE),
         }
     }
 

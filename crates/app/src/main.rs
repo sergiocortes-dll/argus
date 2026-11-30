@@ -1,6 +1,8 @@
+mod clipboard;
 mod frame;
 mod pointer;
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -15,7 +17,7 @@ use terminal_infra::{
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::keyboard::{Key as WinitKey, NamedKey as WinitNamedKey};
+use winit::keyboard::{Key as WinitKey, NamedKey as WinitNamedKey, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 #[derive(Debug)]
@@ -38,7 +40,14 @@ struct App {
     pacer: FramePacer,
     stats: Stats,
     mods: Mods,
+    /// Cmd on macOS, Windows key elsewhere.
+    logo: bool,
     pointer: Pointer,
+    clipboard: Option<arboard::Clipboard>,
+    /// Keys pressed while focused, to drop auto-repeat of keys pressed in another window.
+    held_keys: HashSet<PhysicalKey>,
+    /// Plain Ctrl+V goes to the shell, which pastes itself (PowerShell).
+    shell_pastes: bool,
 }
 
 #[derive(Default)]
@@ -63,14 +72,23 @@ impl App {
             pacer: FramePacer::new(None),
             stats: Stats::default(),
             mods: Mods::default(),
+            logo: false,
             pointer: Pointer::default(),
+            clipboard: None,
+            held_keys: HashSet::new(),
+            shell_pastes: false,
         }
     }
 
     fn on_key(&mut self, event: &KeyEvent) {
-        if event.state != ElementState::Pressed {
+        if event.state == ElementState::Released {
+            self.held_keys.remove(&event.physical_key);
             return;
         }
+        if event.repeat && !self.held_keys.contains(&event.physical_key) {
+            return;
+        }
+        self.held_keys.insert(event.physical_key);
         let key = match &event.logical_key {
             WinitKey::Named(named) => match map_named(*named) {
                 Some(named) => Key::Named(named),
@@ -82,6 +100,18 @@ impl App {
             },
             _ => return,
         };
+        if let Key::Char { base, .. } = key
+            && let Some(action) = clipboard::shortcut(
+                base,
+                self.mods,
+                self.logo,
+                self.emulator.has_selection(),
+                self.shell_pastes && !self.emulator.input_modes().bracketed_paste,
+            )
+        {
+            self.clipboard_action(action);
+            return;
+        }
         if self.mods.shift
             && let Key::Named(page @ (NamedKey::PageUp | NamedKey::PageDown)) = key
         {
@@ -116,6 +146,7 @@ impl App {
         let proxy = self.proxy.clone();
         let command = ShellCommand::default_shell();
         log::info!("shell: {}", command.program);
+        self.shell_pastes = command.pastes_on_ctrl_v();
         match Pty::spawn(command, pty_grid(self.grid()), move |event| {
             let _ = proxy.send_event(AppEvent::Pty(event));
         }) {
@@ -294,8 +325,15 @@ impl ApplicationHandler<AppEvent> for App {
                     ctrl: state.control_key(),
                     alt: state.alt_key(),
                 };
+                self.logo = state.super_key();
             }
-            WindowEvent::KeyboardInput { event, .. } => self.on_key(&event),
+            // Synthetic presses are keys already held when the window gained focus.
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } if !is_synthetic => self.on_key(&event),
+            WindowEvent::Focused(false) => self.held_keys.clear(),
             WindowEvent::CursorMoved { position, .. } => self.on_cursor_moved(position),
             WindowEvent::MouseInput { state, button, .. } => self.on_mouse_button(state, button),
             WindowEvent::MouseWheel { delta, .. } => self.on_wheel(delta),
@@ -401,11 +439,24 @@ fn configure_vulkan_loader() {
     }
 }
 
+/// A parent started with CREATE_NEW_PROCESS_GROUP leaves Ctrl+C ignored, and the shell
+/// would inherit that; restore it so Ctrl+C interrupts programs in the terminal.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn enable_ctrl_c() {
+    // SAFETY: a null handler with FALSE only clears the process's ignore-Ctrl+C flag.
+    if unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(None, 0) } == 0 {
+        log::debug!("enable ctrl+c: {}", std::io::Error::last_os_error());
+    }
+}
+
 fn main() -> Result<()> {
     configure_vulkan_loader();
     diag::start();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     diag::checkpoint("process start");
+    #[cfg(windows)]
+    enable_ctrl_c();
     let event_loop = EventLoop::<AppEvent>::with_user_event().build()?;
     diag::checkpoint("event loop");
     event_loop.set_control_flow(ControlFlow::Wait);
