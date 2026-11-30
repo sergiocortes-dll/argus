@@ -1,10 +1,12 @@
 mod frame;
+mod pointer;
 
 use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::Result;
 use frame::{FramePacer, Pace};
+use pointer::Pointer;
 use render::{FontConfig, GridCell, GridFrame, Renderer};
 use terminal_infra::{
     Emulator, Key, Mods, NamedKey, Pty, PtyEvent, PtyGrid, Screen, ScreenCell, ShellCommand,
@@ -36,6 +38,7 @@ struct App {
     pacer: FramePacer,
     stats: Stats,
     mods: Mods,
+    pointer: Pointer,
 }
 
 #[derive(Default)]
@@ -60,6 +63,7 @@ impl App {
             pacer: FramePacer::new(None),
             stats: Stats::default(),
             mods: Mods::default(),
+            pointer: Pointer::default(),
         }
     }
 
@@ -78,13 +82,29 @@ impl App {
             },
             _ => return,
         };
+        if self.mods.shift
+            && let Key::Named(page @ (NamedKey::PageUp | NamedKey::PageDown)) = key
+        {
+            self.emulator.scroll_page(page == NamedKey::PageUp);
+            self.pacer.mark_dirty();
+            return;
+        }
         let Some(bytes) = encode_key(&key, self.mods, self.emulator.input_modes()) else {
             return;
         };
+        if self.emulator.display_offset() > 0 || self.emulator.has_selection() {
+            self.emulator.scroll_to_bottom();
+            self.emulator.clear_selection();
+            self.pacer.mark_dirty();
+        }
+        self.write_pty(&bytes);
+    }
+
+    fn write_pty(&mut self, bytes: &[u8]) {
         if let Some(pty) = &mut self.pty
-            && let Err(e) = pty.write(&bytes)
+            && let Err(e) = pty.write(bytes)
         {
-            log::warn!("write key to pty: {e:#}");
+            log::warn!("write to pty: {e:#}");
         }
     }
 
@@ -120,11 +140,8 @@ impl App {
     fn on_output(&mut self, bytes: &[u8]) {
         self.emulator.feed(bytes);
         let replies = self.emulator.take_replies();
-        if !replies.is_empty()
-            && let Some(pty) = &mut self.pty
-            && let Err(e) = pty.write(&replies)
-        {
-            log::warn!("reply to pty: {e:#}");
+        if !replies.is_empty() {
+            self.write_pty(&replies);
         }
         if let Some(title) = self.emulator.take_title()
             && let Some(window) = &self.window
@@ -279,6 +296,9 @@ impl ApplicationHandler<AppEvent> for App {
                 };
             }
             WindowEvent::KeyboardInput { event, .. } => self.on_key(&event),
+            WindowEvent::CursorMoved { position, .. } => self.on_cursor_moved(position),
+            WindowEvent::MouseInput { state, button, .. } => self.on_mouse_button(state, button),
+            WindowEvent::MouseWheel { delta, .. } => self.on_wheel(delta),
             WindowEvent::Resized(size) => {
                 if let Some(renderer) = &mut self.renderer {
                     renderer.resize(size.width, size.height);

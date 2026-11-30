@@ -29,6 +29,7 @@ pub struct Palette {
     pub foreground: Rgb,
     pub background: Rgb,
     pub cursor: Rgb,
+    pub selection: Rgb,
     indexed: [Rgb; 256],
 }
 
@@ -49,6 +50,7 @@ impl Default for Palette {
             foreground: rgb(0xd8, 0xdc, 0xe3),
             background: rgb(0x0a, 0x0d, 0x12),
             cursor: rgb(0xd8, 0xdc, 0xe3),
+            selection: rgb(0x2a, 0x3f, 0x5c),
             indexed,
         }
     }

@@ -125,6 +125,12 @@ impl Renderer {
         self.text.grid_size(self.config.width, self.config.height)
     }
 
+    /// Viewport cell under a pixel position, clamped to the grid.
+    pub fn cell_at(&self, x: f64, y: f64) -> CellHit {
+        let (cols, rows) = self.grid_size();
+        locate(x, y, self.text.cell(), self.text.padding(), cols, rows)
+    }
+
     pub fn set_scale(&mut self, scale: f32) {
         self.text.set_scale(scale);
     }
@@ -202,6 +208,26 @@ impl Renderer {
             self.surface.configure(&self.device, &self.config);
         }
         Ok(true)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellHit {
+    pub col: usize,
+    pub row: usize,
+    /// The pointer is on the right half of the cell.
+    pub right_half: bool,
+}
+
+fn locate(x: f64, y: f64, cell: CellSize, padding: f32, cols: usize, rows: usize) -> CellHit {
+    let fx = ((x as f32 - padding) / cell.width).max(0.0);
+    let fy = ((y as f32 - padding) / cell.height).max(0.0);
+    let col = (fx as usize).min(cols.saturating_sub(1));
+    let row = (fy as usize).min(rows.saturating_sub(1));
+    CellHit {
+        col,
+        row,
+        right_half: fx.fract() >= 0.5 || fx as usize > col,
     }
 }
 
@@ -327,6 +353,20 @@ mod tests {
         assert_eq!(rects.len(), 2);
         assert_eq!(rects[0].size, [20.0, 20.0]);
         assert_eq!(rects[1].pos, [30.0, 0.0]);
+    }
+
+    #[test]
+    fn pixels_map_to_clamped_cells_and_halves() {
+        let size = CellSize {
+            width: 10.0,
+            height: 20.0,
+        };
+        let hit = locate(8.0 + 23.0, 8.0 + 45.0, size, 8.0, 80, 24);
+        assert_eq!((hit.col, hit.row, hit.right_half), (2, 2, false));
+        assert!(locate(8.0 + 27.0, 8.0, size, 8.0, 80, 24).right_half);
+        let outside = locate(0.0, 10_000.0, size, 8.0, 80, 24);
+        assert_eq!((outside.col, outside.row), (0, 23));
+        assert!(locate(5_000.0, 0.0, size, 8.0, 80, 24).right_half);
     }
 
     #[test]

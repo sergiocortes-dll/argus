@@ -1,12 +1,15 @@
 use std::sync::{Arc, Mutex};
 
 use alacritty_terminal::event::{Event, EventListener};
-use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::index::{Column, Point, Side};
+use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::Flags;
-use alacritty_terminal::term::{Config, Term, TermMode};
+use alacritty_terminal::term::{Config, Term, TermMode, viewport_to_point};
 use alacritty_terminal::vte::ansi::{CursorShape, Processor, Rgb};
 
 use crate::keys::InputModes;
+use crate::mouse::MouseModes;
 use crate::palette::{Palette, dim};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +31,21 @@ pub struct Screen {
     pub background: [u8; 3],
     /// Row-major, `cols * rows` cells.
     pub cells: Vec<ScreenCell>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionKind {
+    Simple,
+    Word,
+    Line,
+}
+
+/// A viewport cell under the pointer; `right_half` tells which side of the cell was hit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GridPos {
+    pub col: usize,
+    pub row: usize,
+    pub right_half: bool,
 }
 
 #[derive(Default)]
@@ -125,6 +143,83 @@ impl Emulator {
         }
     }
 
+    pub fn mouse_modes(&self) -> MouseModes {
+        let mode = self.term.mode();
+        MouseModes {
+            click: mode.contains(TermMode::MOUSE_REPORT_CLICK),
+            drag: mode.contains(TermMode::MOUSE_DRAG),
+            motion: mode.contains(TermMode::MOUSE_MOTION),
+            sgr: mode.contains(TermMode::SGR_MOUSE),
+            utf8: mode.contains(TermMode::UTF8_MOUSE),
+        }
+    }
+
+    /// The program is on the alternate screen and wants the wheel as arrow keys.
+    pub fn wheel_as_arrows(&self) -> bool {
+        self.term
+            .mode()
+            .contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL)
+    }
+
+    /// Positive `lines` moves into history.
+    pub fn scroll(&mut self, lines: i32) {
+        self.term.scroll_display(Scroll::Delta(lines));
+    }
+
+    pub fn scroll_page(&mut self, up: bool) {
+        self.term
+            .scroll_display(if up { Scroll::PageUp } else { Scroll::PageDown });
+    }
+
+    pub fn scroll_to_bottom(&mut self) {
+        self.term.scroll_display(Scroll::Bottom);
+    }
+
+    pub fn display_offset(&self) -> usize {
+        self.term.grid().display_offset()
+    }
+
+    pub fn start_selection(&mut self, kind: SelectionKind, pos: GridPos) {
+        let ty = match kind {
+            SelectionKind::Simple => SelectionType::Simple,
+            SelectionKind::Word => SelectionType::Semantic,
+            SelectionKind::Line => SelectionType::Lines,
+        };
+        let (point, side) = self.grid_point(pos);
+        self.term.selection = Some(Selection::new(ty, point, side));
+    }
+
+    pub fn extend_selection(&mut self, pos: GridPos) {
+        let (point, side) = self.grid_point(pos);
+        if let Some(selection) = &mut self.term.selection {
+            selection.update(point, side);
+        }
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.term.selection = None;
+    }
+
+    pub fn has_selection(&self) -> bool {
+        self.term.selection.as_ref().is_some_and(|s| !s.is_empty())
+    }
+
+    pub fn selection_text(&self) -> Option<String> {
+        self.term.selection_to_string().filter(|s| !s.is_empty())
+    }
+
+    fn grid_point(&self, pos: GridPos) -> (Point, Side) {
+        let row = pos.row.min(self.term.screen_lines().saturating_sub(1));
+        let col = pos.col.min(self.term.columns().saturating_sub(1));
+        let point = viewport_to_point(self.display_offset(), Point::new(row, Column(col)));
+        let side = if pos.right_half {
+            Side::Right
+        } else {
+            Side::Left
+        };
+        (point, side)
+    }
+
     pub fn screen(&self) -> Screen {
         let mut screen = Screen::default();
         self.screen_into(&mut screen);
@@ -137,6 +232,7 @@ impl Emulator {
         let cols = self.term.columns();
         let rows = self.term.screen_lines();
         let colors = content.colors;
+        let selection = content.selection;
         let background = self.palette.background;
         let blank = ScreenCell {
             ch: ' ',
@@ -173,6 +269,9 @@ impl Emulator {
             }
             if flags.contains(Flags::HIDDEN) {
                 fg = bg;
+            }
+            if selection.is_some_and(|s| s.contains(indexed.point)) {
+                bg = self.palette.selection;
             }
             cells[row as usize * cols + col] = ScreenCell {
                 ch: cell.c,
@@ -267,6 +366,55 @@ mod tests {
         emu.screen_into(&mut screen);
         assert_eq!(screen.cells.len(), 12);
         assert_eq!((screen.cols, screen.rows), (4, 3));
+    }
+
+    fn at(col: usize, row: usize) -> GridPos {
+        GridPos {
+            col,
+            row,
+            right_half: false,
+        }
+    }
+
+    #[test]
+    fn scrolling_shows_history_and_input_returns_to_bottom() {
+        let mut emu = Emulator::new(10, 2);
+        emu.feed(b"one\r\ntwo\r\nthree");
+        assert_eq!(row_text(&emu.screen(), 0), "two");
+        emu.scroll(1);
+        assert_eq!(emu.display_offset(), 1);
+        assert_eq!(row_text(&emu.screen(), 0), "one");
+        emu.scroll_to_bottom();
+        assert_eq!(emu.display_offset(), 0);
+    }
+
+    #[test]
+    fn word_and_line_selection_text() {
+        let mut emu = Emulator::new(20, 2);
+        emu.feed(b"hello big world");
+        emu.start_selection(SelectionKind::Word, at(7, 0));
+        assert_eq!(emu.selection_text().as_deref(), Some("big"));
+        emu.start_selection(SelectionKind::Line, at(0, 0));
+        assert_eq!(emu.selection_text().as_deref(), Some("hello big world\n"));
+    }
+
+    #[test]
+    fn drag_selection_is_highlighted_and_cleared() {
+        let mut emu = Emulator::new(10, 1);
+        emu.feed(b"abcdef");
+        emu.start_selection(SelectionKind::Simple, at(1, 0));
+        emu.extend_selection(GridPos {
+            col: 3,
+            row: 0,
+            right_half: true,
+        });
+        assert_eq!(emu.selection_text().as_deref(), Some("bcd"));
+        let selection = Palette::default().selection;
+        let screen = emu.screen();
+        assert_eq!(screen.cells[2].bg, to_array(selection));
+        assert_ne!(screen.cells[5].bg, to_array(selection));
+        emu.clear_selection();
+        assert!(!emu.has_selection());
     }
 
     #[test]
