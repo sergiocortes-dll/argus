@@ -49,17 +49,20 @@ impl App {
     }
 
     fn copy_selection(&mut self) {
-        let Some(text) = self.emulator.selection_text() else {
+        let Some(pane) = self.workspace.focused_pane_mut() else {
             return;
         };
+        let Some(text) = pane.emulator.selection_text() else {
+            return;
+        };
+        pane.emulator.clear_selection();
+        self.pacer.mark_dirty();
         log::debug!("copy {} chars", text.chars().count());
         if let Some(clipboard) = self.clipboard()
             && let Err(e) = clipboard.set_text(text)
         {
             log::warn!("copy to clipboard: {e}");
         }
-        self.emulator.clear_selection();
-        self.pacer.mark_dirty();
     }
 
     fn paste(&mut self) {
@@ -71,16 +74,18 @@ impl App {
             }
             _ => return,
         };
-        let bracketed = self.emulator.input_modes().bracketed_paste;
+        let Some(pane) = self.workspace.focused_pane_mut() else {
+            return;
+        };
+        let bracketed = pane.emulator.input_modes().bracketed_paste;
         log::debug!(
             "paste {} chars, bracketed: {bracketed}",
             text.chars().count()
         );
-        let bytes = encode_paste(&text, bracketed);
-        self.emulator.scroll_to_bottom();
-        self.emulator.clear_selection();
+        pane.emulator.scroll_to_bottom();
+        pane.emulator.clear_selection();
+        pane.write(&encode_paste(&text, bracketed));
         self.pacer.mark_dirty();
-        self.write_pty(&bytes);
     }
 
     /// Created on first use so it does not cost startup time.

@@ -224,12 +224,13 @@ impl Emulator {
 
     pub fn screen(&self) -> Screen {
         let mut screen = Screen::default();
-        self.screen_into(&mut screen);
+        self.screen_into(&mut screen, true);
         screen
     }
 
     /// Like [`Self::screen`] but reuses `screen`'s allocation.
-    pub fn screen_into(&self, screen: &mut Screen) {
+    /// `show_cursor` is false for panes without focus.
+    pub fn screen_into(&self, screen: &mut Screen, show_cursor: bool) {
         let content = self.term.renderable_content();
         let cols = self.term.columns();
         let rows = self.term.screen_lines();
@@ -289,7 +290,8 @@ impl Emulator {
         let cursor = content.cursor;
         let cursor_row = cursor.point.line.0 + offset;
         let cursor_col = cursor.point.column.0;
-        if cursor.shape != CursorShape::Hidden
+        if show_cursor
+            && cursor.shape != CursorShape::Hidden
             && cursor_row >= 0
             && (cursor_row as usize) < rows
             && cursor_col < cols
@@ -362,10 +364,10 @@ mod tests {
         let mut emu = Emulator::new(10, 2);
         let mut screen = Screen::default();
         emu.feed(b"abc");
-        emu.screen_into(&mut screen);
+        emu.screen_into(&mut screen, true);
         assert_eq!(row_text(&screen, 0), "abc");
         emu.resize(4, 3);
-        emu.screen_into(&mut screen);
+        emu.screen_into(&mut screen, true);
         assert_eq!(screen.cells.len(), 12);
         assert_eq!((screen.cols, screen.rows), (4, 3));
     }

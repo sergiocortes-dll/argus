@@ -5,7 +5,7 @@ use glyphon::{
     SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight,
 };
 
-use crate::GridCell;
+use crate::{GridCell, GridPlacement};
 
 #[derive(Debug, Clone)]
 pub struct FontConfig {
@@ -45,7 +45,6 @@ pub(crate) struct TextGrid {
     font: FontConfig,
     scale: f32,
     cell: CellSize,
-    padding: f32,
     line: String,
     spans: Vec<(usize, usize, SpanStyle)>,
 }
@@ -82,7 +81,6 @@ impl TextGrid {
             atlas,
             renderer,
             rows: Vec::new(),
-            padding: 8.0 * scale,
             font,
             scale,
             cell,
@@ -95,84 +93,84 @@ impl TextGrid {
         self.cell
     }
 
-    pub(crate) fn padding(&self) -> f32 {
-        self.padding
-    }
-
-    pub(crate) fn grid_size(&self, width: u32, height: u32) -> (usize, usize) {
-        let usable_w = (width as f32 - 2.0 * self.padding).max(0.0);
-        let usable_h = (height as f32 - 2.0 * self.padding).max(0.0);
-        let cols = (usable_w / self.cell.width).floor() as usize;
-        let rows = (usable_h / self.cell.height).floor() as usize;
-        (cols.max(1), rows.max(1))
-    }
-
     pub(crate) fn set_scale(&mut self, scale: f32) {
         if (scale - self.scale).abs() < f32::EPSILON {
             return;
         }
         self.scale = scale;
-        self.padding = 8.0 * scale;
         self.cell = measure_cell(&mut self.font_system, &self.font, scale);
         self.rows.clear();
     }
 
+    /// `cells` holds each grid's rows back to back, in the order of `grids`.
     pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         width: u32,
         height: u32,
-        cols: usize,
         cells: &[GridCell],
+        grids: &[GridPlacement],
     ) -> anyhow::Result<()> {
         self.viewport.update(queue, Resolution { width, height });
-        let row_count = cells.len().checked_div(cols).unwrap_or(0);
         let metrics = metrics(&self.font, self.scale);
-        let row_width = cols as f32 * self.cell.width + self.cell.width;
-
+        let row_count: usize = grids.iter().map(|g| g.rows).sum();
         self.rows.truncate(row_count);
         while self.rows.len() < row_count {
-            let mut buffer = Buffer::new(&mut self.font_system, metrics);
-            buffer.set_size(Some(row_width), Some(self.cell.height));
+            let buffer = Buffer::new(&mut self.font_system, metrics);
             self.rows.push(Row { hash: 0, buffer });
         }
 
-        for (index, row_cells) in cells.chunks(cols.max(1)).enumerate() {
-            let hash = row_hash(row_cells, cols);
-            let row = &mut self.rows[index];
-            if row.hash == hash {
-                continue;
+        let mut index = 0;
+        let mut offset = 0;
+        for grid in grids {
+            let row_width = grid.cols as f32 * self.cell.width + self.cell.width;
+            let len = grid.cols * grid.rows;
+            let Some(grid_cells) = cells.get(offset..offset + len) else {
+                break;
+            };
+            offset += len;
+            for row_cells in grid_cells.chunks(grid.cols.max(1)) {
+                let hash = row_hash(row_cells, grid.cols);
+                let row = &mut self.rows[index];
+                index += 1;
+                if row.hash == hash {
+                    continue;
+                }
+                row.hash = hash;
+                build_spans(row_cells, &mut self.line, &mut self.spans);
+                let family = self.font.family.as_deref();
+                let line = &self.line;
+                let spans = self
+                    .spans
+                    .iter()
+                    .map(|&(start, end, style)| (&line[start..end], span_attrs(family, style)));
+                row.buffer.set_size(Some(row_width), Some(self.cell.height));
+                row.buffer
+                    .set_rich_text(spans, &base_attrs(family), Shaping::Advanced, None);
+                row.buffer.shape_until_scroll(&mut self.font_system, false);
             }
-            row.hash = hash;
-            build_spans(row_cells, &mut self.line, &mut self.spans);
-            let family = self.font.family.as_deref();
-            let line = &self.line;
-            let spans = self
-                .spans
-                .iter()
-                .map(|&(start, end, style)| (&line[start..end], span_attrs(family, style)));
-            row.buffer.set_size(Some(row_width), Some(self.cell.height));
-            row.buffer
-                .set_rich_text(spans, &base_attrs(family), Shaping::Advanced, None);
-            row.buffer.shape_until_scroll(&mut self.font_system, false);
         }
 
-        let padding = self.padding;
-        let cell_height = self.cell.height;
-        let areas = self.rows.iter().enumerate().map(|(index, row)| TextArea {
-            buffer: &row.buffer,
-            left: padding,
-            top: padding + index as f32 * cell_height,
-            scale: 1.0,
-            bounds: TextBounds {
-                left: 0,
-                top: 0,
-                right: width as i32,
-                bottom: height as i32,
-            },
-            default_color: Color::rgb(255, 255, 255),
-            custom_glyphs: &[],
+        let cell = self.cell;
+        let placed = grids.iter().flat_map(|g| (0..g.rows).map(move |r| (g, r)));
+        let areas = self.rows.iter().zip(placed).map(|(row, (grid, r))| {
+            // Clip to the grid (plus a cell for overhanging glyphs) so panes do not bleed.
+            let right = grid.x + (grid.cols + 1) as f32 * cell.width;
+            TextArea {
+                buffer: &row.buffer,
+                left: grid.x,
+                top: grid.y + r as f32 * cell.height,
+                scale: 1.0,
+                bounds: TextBounds {
+                    left: grid.x as i32,
+                    top: grid.y as i32,
+                    right: (right as i32).min(width as i32),
+                    bottom: ((grid.y + grid.rows as f32 * cell.height) as i32).min(height as i32),
+                },
+                default_color: Color::rgb(255, 255, 255),
+                custom_glyphs: &[],
+            }
         });
         self.renderer.prepare(
             device,

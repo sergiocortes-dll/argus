@@ -1,9 +1,9 @@
-//! Mouse: local scrollback and selection, or reports to the program when it tracks the mouse.
-//! Holding Shift always selects locally.
+//! Mouse: tab bar clicks, pane focus, local scrollback and selection, or reports to the
+//! program when it tracks the mouse. Holding Shift always selects locally.
 
 use std::time::{Duration, Instant};
 
-use render::CellHit;
+use render::CellSize;
 use terminal_infra::{
     GridPos, Key, Mods, MouseAction, MouseButton, NamedKey, SelectionKind, encode_key, encode_mouse,
 };
@@ -12,6 +12,7 @@ use winit::event::{ElementState, MouseButton as WinitButton, MouseScrollDelta};
 
 use crate::App;
 use crate::clipboard::ClipboardAction;
+use crate::layout::{Area, PaneId};
 
 const MULTI_CLICK: Duration = Duration::from_millis(400);
 const WHEEL_LINES: f32 = 3.0;
@@ -19,20 +20,50 @@ const WHEEL_LINES: f32 = 3.0;
 #[derive(Default)]
 pub(crate) struct Pointer {
     position: PhysicalPosition<f64>,
-    /// Button held while reporting to the program, for drag reports.
-    held: Option<MouseButton>,
+    /// Button held while reporting to a pane's program, for drag reports.
+    held: Option<(PaneId, MouseButton)>,
     drag: Option<Drag>,
-    last_cell: Option<(usize, usize)>,
+    last_cell: Option<(PaneId, usize, usize)>,
     clicks: Clicks,
     wheel_pixels: f64,
+    /// The press only focused a pane, so its release is not the program's either.
+    swallow_release: bool,
+}
+
+impl Pointer {
+    pub(crate) fn forget(&mut self, pane: PaneId) {
+        if self.held.is_some_and(|(p, _)| p == pane) {
+            self.held = None;
+        }
+        if self.drag.as_ref().is_some_and(|d| d.pane == pane) {
+            self.drag = None;
+        }
+        self.last_cell = None;
+    }
+
+    /// Pane that owns the pointer while a button is held.
+    fn captured(&self) -> Option<PaneId> {
+        self.held
+            .map(|(pane, _)| pane)
+            .or(self.drag.as_ref().map(|d| d.pane))
+    }
 }
 
 /// Left button held for a local selection.
 struct Drag {
+    pane: PaneId,
     origin: CellHit,
     /// A single click selects nothing until the pointer leaves the pressed cell, so a click
     /// to focus the window cannot leave a one-cell selection that turns Ctrl+C into copy.
     started: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CellHit {
+    pub col: usize,
+    pub row: usize,
+    /// The pointer is on the right half of the cell.
+    pub right_half: bool,
 }
 
 #[derive(Default)]
@@ -60,18 +91,25 @@ impl Clicks {
 impl App {
     pub(crate) fn on_cursor_moved(&mut self, position: PhysicalPosition<f64>) {
         self.pointer.position = position;
-        let Some(hit) = self.hit() else {
+        let Some(pane) = self.pointer.captured().or_else(|| self.pane_at_pointer()) else {
             return;
         };
-        if self.reports_mouse() {
-            let cell = Some((hit.col, hit.row));
+        let Some(hit) = self.hit(pane) else {
+            return;
+        };
+        if self.pointer.drag.is_none() && self.reports_mouse(pane) {
+            let cell = Some((pane, hit.col, hit.row));
             if self.pointer.last_cell != cell {
                 self.pointer.last_cell = cell;
-                self.send_mouse(self.pointer.held, MouseAction::Motion, hit);
+                let button = self.pointer.held.map(|(_, b)| b);
+                self.send_mouse(pane, button, MouseAction::Motion, hit);
             }
             return;
         }
         let Some(drag) = &mut self.pointer.drag else {
+            return;
+        };
+        let Some(target) = self.workspace.pane_mut(drag.pane) else {
             return;
         };
         if !drag.started {
@@ -79,10 +117,11 @@ impl App {
                 return;
             }
             drag.started = true;
-            self.emulator
+            target
+                .emulator
                 .start_selection(SelectionKind::Simple, grid_pos(drag.origin));
         }
-        self.emulator.extend_selection(grid_pos(hit));
+        target.emulator.extend_selection(grid_pos(hit));
         self.pacer.mark_dirty();
     }
 
@@ -90,51 +129,90 @@ impl App {
         let Some(button) = map_button(button) else {
             return;
         };
-        let Some(hit) = self.hit() else {
+        if state == ElementState::Pressed {
+            self.on_press(button);
+        } else {
+            self.on_release(button);
+        }
+    }
+
+    fn on_press(&mut self, button: MouseButton) {
+        if let Some(index) = self.tab_at_pointer() {
+            if button == MouseButton::Left && self.workspace.select(index) {
+                self.relayout();
+                self.update_title();
+            }
+            return;
+        }
+        let Some(pane) = self.pane_at_pointer() else {
             return;
         };
-        let pressed = state == ElementState::Pressed;
-        if self.reports_mouse() {
-            self.pointer.held = pressed.then_some(button);
-            let action = if pressed {
-                MouseAction::Press
-            } else {
-                MouseAction::Release
-            };
-            self.send_mouse(Some(button), action, hit);
+        if self.workspace.focus(pane) {
+            self.pointer.swallow_release = true;
+            self.update_title();
+            self.pacer.mark_dirty();
             return;
         }
-        if button == MouseButton::Right && pressed {
-            let action = if self.emulator.has_selection() {
-                ClipboardAction::Copy
-            } else {
-                ClipboardAction::Paste
-            };
-            self.clipboard_action(action);
+        let Some(hit) = self.hit(pane) else {
+            return;
+        };
+        if self.reports_mouse(pane) {
+            self.pointer.held = Some((pane, button));
+            self.send_mouse(pane, Some(button), MouseAction::Press, hit);
             return;
         }
-        if button != MouseButton::Left {
-            return;
-        }
-        if pressed {
-            let kind = self
-                .pointer
-                .clicks
-                .register(Instant::now(), hit.col, hit.row);
-            let started = kind != SelectionKind::Simple;
-            if started {
-                self.emulator.start_selection(kind, grid_pos(hit));
-            } else {
-                self.emulator.clear_selection();
+        match button {
+            MouseButton::Right => {
+                let selected = self
+                    .workspace
+                    .pane(pane)
+                    .is_some_and(|p| p.emulator.has_selection());
+                self.clipboard_action(if selected {
+                    ClipboardAction::Copy
+                } else {
+                    ClipboardAction::Paste
+                });
             }
-            self.pointer.drag = Some(Drag {
-                origin: hit,
-                started,
-            });
-        } else {
-            self.pointer.drag = None;
+            MouseButton::Left => {
+                let kind = self
+                    .pointer
+                    .clicks
+                    .register(Instant::now(), hit.col, hit.row);
+                let started = kind != SelectionKind::Simple;
+                if let Some(target) = self.workspace.pane_mut(pane) {
+                    if started {
+                        target.emulator.start_selection(kind, grid_pos(hit));
+                    } else {
+                        target.emulator.clear_selection();
+                    }
+                }
+                self.pointer.drag = Some(Drag {
+                    pane,
+                    origin: hit,
+                    started,
+                });
+                self.pacer.mark_dirty();
+            }
+            _ => {}
         }
-        self.pacer.mark_dirty();
+    }
+
+    fn on_release(&mut self, button: MouseButton) {
+        if std::mem::take(&mut self.pointer.swallow_release) {
+            return;
+        }
+        if button == MouseButton::Left && self.pointer.drag.take().is_some() {
+            return;
+        }
+        let Some(pane) = self.pointer.captured().or_else(|| self.pane_at_pointer()) else {
+            return;
+        };
+        self.pointer.held = None;
+        if self.reports_mouse(pane)
+            && let Some(hit) = self.hit(pane)
+        {
+            self.send_mouse(pane, Some(button), MouseAction::Release, hit);
+        }
     }
 
     pub(crate) fn on_wheel(&mut self, delta: MouseScrollDelta) {
@@ -154,9 +232,12 @@ impl App {
         if lines == 0 {
             return;
         }
+        let Some(pane) = self.pane_at_pointer() else {
+            return;
+        };
         let count = lines.unsigned_abs() as usize;
-        if self.reports_mouse() {
-            let Some(hit) = self.hit() else {
+        if self.reports_mouse(pane) {
+            let Some(hit) = self.hit(pane) else {
                 return;
             };
             let button = if lines > 0 {
@@ -165,39 +246,103 @@ impl App {
                 MouseButton::WheelDown
             };
             for _ in 0..count {
-                self.send_mouse(Some(button), MouseAction::Press, hit);
+                self.send_mouse(pane, Some(button), MouseAction::Press, hit);
             }
-        } else if self.emulator.wheel_as_arrows() {
+            return;
+        }
+        let Some(target) = self.workspace.pane_mut(pane) else {
+            return;
+        };
+        if target.emulator.wheel_as_arrows() {
             let arrow = Key::Named(if lines > 0 {
                 NamedKey::Up
             } else {
                 NamedKey::Down
             });
-            if let Some(bytes) = encode_key(&arrow, Mods::default(), self.emulator.input_modes()) {
-                self.write_pty(&bytes.repeat(count));
+            let modes = target.emulator.input_modes();
+            if let Some(bytes) = encode_key(&arrow, Mods::default(), modes) {
+                target.write(&bytes.repeat(count));
             }
         } else {
-            self.emulator.scroll(lines);
+            target.emulator.scroll(lines);
             self.pacer.mark_dirty();
         }
     }
 
-    fn hit(&self) -> Option<CellHit> {
-        let position = self.pointer.position;
-        self.renderer
-            .as_ref()
-            .map(|r| r.cell_at(position.x, position.y))
+    fn pointer_xy(&self) -> (f32, f32) {
+        (
+            self.pointer.position.x as f32,
+            self.pointer.position.y as f32,
+        )
     }
 
-    fn reports_mouse(&self) -> bool {
-        self.emulator.mouse_modes().reporting() && !self.mods.shift
+    fn pane_at_pointer(&self) -> Option<PaneId> {
+        let (x, y) = self.pointer_xy();
+        self.view
+            .panes
+            .iter()
+            .find(|(_, area)| area.contains(x, y))
+            .map(|(id, _)| *id)
     }
 
-    fn send_mouse(&mut self, button: Option<MouseButton>, action: MouseAction, hit: CellHit) {
-        let modes = self.emulator.mouse_modes();
-        if let Some(bytes) = encode_mouse(button, action, hit.col, hit.row, self.mods, modes) {
-            self.write_pty(&bytes);
+    fn tab_at_pointer(&self) -> Option<usize> {
+        let bar = self.view.bar?;
+        let (x, y) = self.pointer_xy();
+        if !bar.contains(x, y) {
+            return None;
         }
+        let cell = self.renderer.as_ref()?.cell_size();
+        let col = ((x - bar.x) / cell.width) as usize;
+        self.view
+            .tab_spans
+            .iter()
+            .position(|&(start, end)| (start..end).contains(&col))
+    }
+
+    /// Cell of `pane` under the pointer, clamped to its grid.
+    fn hit(&self, pane: PaneId) -> Option<CellHit> {
+        let (_, area) = self.view.panes.iter().find(|(id, _)| *id == pane)?;
+        let cell = self.renderer.as_ref()?.cell_size();
+        let (cols, rows) = self.workspace.pane(pane)?.emulator.size();
+        let (x, y) = self.pointer_xy();
+        Some(locate(x, y, *area, cell, cols, rows))
+    }
+
+    fn reports_mouse(&self, pane: PaneId) -> bool {
+        !self.mods.shift
+            && self
+                .workspace
+                .pane(pane)
+                .is_some_and(|p| p.emulator.mouse_modes().reporting())
+    }
+
+    fn send_mouse(
+        &mut self,
+        pane: PaneId,
+        button: Option<MouseButton>,
+        action: MouseAction,
+        hit: CellHit,
+    ) {
+        let mods = self.mods;
+        let Some(target) = self.workspace.pane_mut(pane) else {
+            return;
+        };
+        let modes = target.emulator.mouse_modes();
+        if let Some(bytes) = encode_mouse(button, action, hit.col, hit.row, mods, modes) {
+            target.write(&bytes);
+        }
+    }
+}
+
+fn locate(x: f32, y: f32, area: Area, cell: CellSize, cols: usize, rows: usize) -> CellHit {
+    let fx = ((x - area.x) / cell.width).max(0.0);
+    let fy = ((y - area.y) / cell.height).max(0.0);
+    let col = (fx as usize).min(cols.saturating_sub(1));
+    let row = (fy as usize).min(rows.saturating_sub(1));
+    CellHit {
+        col,
+        row,
+        right_half: fx.fract() >= 0.5 || fx as usize > col,
     }
 }
 
@@ -247,5 +392,24 @@ mod tests {
             clicks.register(t + Duration::from_millis(2100), 1, 0),
             SelectionKind::Simple
         );
+    }
+
+    #[test]
+    fn pixels_map_to_cells_of_the_pane_clamped_to_its_grid() {
+        let cell = CellSize {
+            width: 10.0,
+            height: 20.0,
+        };
+        let area = Area {
+            x: 100.0,
+            y: 50.0,
+            w: 200.0,
+            h: 100.0,
+        };
+        let hit = locate(100.0 + 23.0, 50.0 + 45.0, area, cell, 20, 5);
+        assert_eq!((hit.col, hit.row, hit.right_half), (2, 2, false));
+        assert!(locate(100.0 + 27.0, 50.0, area, cell, 20, 5).right_half);
+        let outside = locate(0.0, 10_000.0, area, cell, 20, 5);
+        assert_eq!((outside.col, outside.row), (0, 4));
     }
 }

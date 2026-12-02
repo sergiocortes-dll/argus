@@ -21,12 +21,33 @@ pub struct GridCell {
     pub spacer: bool,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct GridFrame<'a> {
+/// Where a grid of cells is drawn, its top-left corner in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GridPlacement {
+    pub x: f32,
+    pub y: f32,
     pub cols: usize,
+    pub rows: usize,
+}
+
+/// Solid rectangle in physical pixels, color in sRGB.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Quad {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub color: [u8; 3],
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Frame<'a> {
     pub background: [u8; 3],
-    /// Row-major cells.
+    /// Row-major cells of every grid, back to back in the order of `grids`.
     pub cells: &'a [GridCell],
+    pub grids: &'a [GridPlacement],
+    /// Drawn below the cells.
+    pub quads: &'a [Quad],
 }
 
 pub struct Renderer {
@@ -121,14 +142,8 @@ impl Renderer {
         self.text.cell()
     }
 
-    pub fn grid_size(&self) -> (usize, usize) {
-        self.text.grid_size(self.config.width, self.config.height)
-    }
-
-    /// Viewport cell under a pixel position, clamped to the grid.
-    pub fn cell_at(&self, x: f64, y: f64) -> CellHit {
-        let (cols, rows) = self.grid_size();
-        locate(x, y, self.text.cell(), self.text.padding(), cols, rows)
+    pub fn size(&self) -> (u32, u32) {
+        (self.config.width, self.config.height)
     }
 
     pub fn set_scale(&mut self, scale: f32) {
@@ -136,14 +151,9 @@ impl Renderer {
     }
 
     /// Returns whether a frame reached the screen; `false` means it should be retried.
-    pub fn render(&mut self, grid: GridFrame<'_>) -> Result<bool> {
+    pub fn render(&mut self, frame: Frame<'_>) -> Result<bool> {
         let (width, height) = (self.config.width, self.config.height);
-        build_rects(
-            &grid,
-            self.text.cell(),
-            self.text.padding(),
-            &mut self.rect_scratch,
-        );
+        build_rects(&frame, self.text.cell(), &mut self.rect_scratch);
         self.rects
             .prepare(&self.device, &self.queue, width, height, &self.rect_scratch);
         self.text.prepare(
@@ -151,17 +161,17 @@ impl Renderer {
             &self.queue,
             width,
             height,
-            grid.cols,
-            grid.cells,
+            frame.cells,
+            frame.grids,
         )?;
 
         let texture = self.surface.get_current_texture();
         if !matches!(texture, wgpu::CurrentSurfaceTexture::Success(_)) {
             log::debug!("surface texture: {texture:?}");
         }
-        let (frame, suboptimal) = match texture {
-            wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
-            wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
+        let (output, suboptimal) = match texture {
+            wgpu::CurrentSurfaceTexture::Success(output) => (output, false),
+            wgpu::CurrentSurfaceTexture::Suboptimal(output) => (output, true),
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 self.surface.configure(&self.device, &self.config);
                 return Ok(false);
@@ -171,11 +181,11 @@ impl Renderer {
             }
             wgpu::CurrentSurfaceTexture::Validation => anyhow::bail!("surface validation error"),
         };
-        let view = frame
+        let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
 
-        let [r, g, b, a] = linear(grid.background);
+        let [r, g, b, a] = linear(frame.background);
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
@@ -202,32 +212,12 @@ impl Renderer {
             self.text.render(&mut pass)?;
         }
         self.queue.submit([encoder.finish()]);
-        self.queue.present(frame);
+        self.queue.present(output);
         self.text.trim();
         if suboptimal {
             self.surface.configure(&self.device, &self.config);
         }
         Ok(true)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CellHit {
-    pub col: usize,
-    pub row: usize,
-    /// The pointer is on the right half of the cell.
-    pub right_half: bool,
-}
-
-fn locate(x: f64, y: f64, cell: CellSize, padding: f32, cols: usize, rows: usize) -> CellHit {
-    let fx = ((x as f32 - padding) / cell.width).max(0.0);
-    let fy = ((y as f32 - padding) / cell.height).max(0.0);
-    let col = (fx as usize).min(cols.saturating_sub(1));
-    let row = (fy as usize).min(rows.saturating_sub(1));
-    CellHit {
-        col,
-        row,
-        right_half: fx.fract() >= 0.5 || fx as usize > col,
     }
 }
 
@@ -266,40 +256,50 @@ where
     Ok((surface, adapter))
 }
 
-/// Backgrounds that differ from the default (merged per row) and underlines.
-fn build_rects(grid: &GridFrame<'_>, cell: CellSize, padding: f32, out: &mut Vec<Rect>) {
+/// Quads, then cell backgrounds that differ from the default (merged per row) and underlines.
+fn build_rects(frame: &Frame<'_>, cell: CellSize, out: &mut Vec<Rect>) {
     out.clear();
-    if grid.cols == 0 {
-        return;
-    }
+    out.extend(frame.quads.iter().map(|q| Rect {
+        pos: [q.x, q.y],
+        size: [q.w, q.h],
+        color: linear(q.color),
+    }));
     let underline_h = (cell.height / 16.0).max(1.0).round();
-    for (row, cells) in grid.cells.chunks(grid.cols).enumerate() {
-        let top = padding + row as f32 * cell.height;
-        let mut col = 0;
-        while col < cells.len() {
-            let bg = cells[col].bg;
-            let start = col;
-            while col < cells.len() && cells[col].bg == bg {
-                col += 1;
+    let mut offset = 0;
+    for grid in frame.grids {
+        let len = grid.cols * grid.rows;
+        let Some(cells) = frame.cells.get(offset..offset + len) else {
+            break;
+        };
+        offset += len;
+        for (row, cells) in cells.chunks(grid.cols.max(1)).enumerate() {
+            let top = grid.y + row as f32 * cell.height;
+            let mut col = 0;
+            while col < cells.len() {
+                let bg = cells[col].bg;
+                let start = col;
+                while col < cells.len() && cells[col].bg == bg {
+                    col += 1;
+                }
+                if bg != frame.background {
+                    out.push(Rect {
+                        pos: [grid.x + start as f32 * cell.width, top],
+                        size: [(col - start) as f32 * cell.width, cell.height],
+                        color: linear(bg),
+                    });
+                }
             }
-            if bg != grid.background {
-                out.push(Rect {
-                    pos: [padding + start as f32 * cell.width, top],
-                    size: [(col - start) as f32 * cell.width, cell.height],
-                    color: linear(bg),
-                });
-            }
-        }
-        for (col, c) in cells.iter().enumerate() {
-            if c.underline && !c.spacer {
-                out.push(Rect {
-                    pos: [
-                        padding + col as f32 * cell.width,
-                        top + cell.height - underline_h,
-                    ],
-                    size: [cell.width, underline_h],
-                    color: linear(c.fg),
-                });
+            for (col, c) in cells.iter().enumerate() {
+                if c.underline && !c.spacer {
+                    out.push(Rect {
+                        pos: [
+                            grid.x + col as f32 * cell.width,
+                            top + cell.height - underline_h,
+                        ],
+                        size: [cell.width, underline_h],
+                        color: linear(c.fg),
+                    });
+                }
             }
         }
     }
@@ -338,35 +338,43 @@ mod tests {
     #[test]
     fn adjacent_backgrounds_merge_and_default_is_skipped() {
         let red = [200, 0, 0];
-        let cells = [cell(red), cell(red), cell(BG), cell(red)];
-        let grid = GridFrame {
-            cols: 4,
+        let cells = [cell(red), cell(red), cell(BG), cell(red), cell(red)];
+        let frame = Frame {
             background: BG,
             cells: &cells,
+            grids: &[
+                GridPlacement {
+                    x: 0.0,
+                    y: 0.0,
+                    cols: 4,
+                    rows: 1,
+                },
+                GridPlacement {
+                    x: 100.0,
+                    y: 50.0,
+                    cols: 1,
+                    rows: 1,
+                },
+            ],
+            quads: &[Quad {
+                x: 1.0,
+                y: 2.0,
+                w: 3.0,
+                h: 4.0,
+                color: red,
+            }],
         };
         let size = CellSize {
             width: 10.0,
             height: 20.0,
         };
         let mut rects = Vec::new();
-        build_rects(&grid, size, 0.0, &mut rects);
-        assert_eq!(rects.len(), 2);
-        assert_eq!(rects[0].size, [20.0, 20.0]);
-        assert_eq!(rects[1].pos, [30.0, 0.0]);
-    }
-
-    #[test]
-    fn pixels_map_to_clamped_cells_and_halves() {
-        let size = CellSize {
-            width: 10.0,
-            height: 20.0,
-        };
-        let hit = locate(8.0 + 23.0, 8.0 + 45.0, size, 8.0, 80, 24);
-        assert_eq!((hit.col, hit.row, hit.right_half), (2, 2, false));
-        assert!(locate(8.0 + 27.0, 8.0, size, 8.0, 80, 24).right_half);
-        let outside = locate(0.0, 10_000.0, size, 8.0, 80, 24);
-        assert_eq!((outside.col, outside.row), (0, 23));
-        assert!(locate(5_000.0, 0.0, size, 8.0, 80, 24).right_half);
+        build_rects(&frame, size, &mut rects);
+        assert_eq!(rects.len(), 4);
+        assert_eq!(rects[0].pos, [1.0, 2.0]);
+        assert_eq!(rects[1].size, [20.0, 20.0]);
+        assert_eq!(rects[2].pos, [30.0, 0.0]);
+        assert_eq!(rects[3].pos, [100.0, 50.0]);
     }
 
     #[test]
