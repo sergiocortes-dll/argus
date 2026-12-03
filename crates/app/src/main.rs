@@ -1,8 +1,10 @@
 mod clipboard;
 mod config;
 mod frame;
+mod ime;
 mod layout;
 mod pane;
+mod placement;
 mod pointer;
 mod search;
 mod shortcuts;
@@ -86,6 +88,13 @@ struct App {
     quit: bool,
     settings: Settings,
     search: Option<search::SearchBar>,
+    preedit: Option<ime::Preedit>,
+    /// Last cursor area given to the IME, in physical pixels.
+    ime_area: Option<[u32; 4]>,
+    placement: Option<placement::Placement>,
+    /// Read after the event batch: Windows reports a move before the maximized state.
+    placement_stale: bool,
+    placement_path: Option<PathBuf>,
     config_path: Option<PathBuf>,
     _config_watcher: Option<notify::RecommendedWatcher>,
 }
@@ -102,6 +111,7 @@ impl App {
         proxy: EventLoopProxy<AppEvent>,
         settings: Settings,
         config_path: Option<PathBuf>,
+        placement_path: Option<PathBuf>,
     ) -> Self {
         let watcher = config_path.as_deref().and_then(|path| {
             let proxy = proxy.clone();
@@ -129,6 +139,11 @@ impl App {
             quit: false,
             settings,
             search: None,
+            preedit: None,
+            ime_area: None,
+            placement: placement_path.as_deref().and_then(placement::load),
+            placement_path,
+            placement_stale: false,
             config_path,
             _config_watcher: watcher,
         }
@@ -137,6 +152,9 @@ impl App {
     fn on_key(&mut self, event: &KeyEvent) {
         if event.state == ElementState::Released {
             self.held_keys.remove(&event.physical_key);
+            return;
+        }
+        if self.preedit.is_some() {
             return;
         }
         if event.repeat && !self.held_keys.contains(&event.physical_key) {
@@ -440,6 +458,7 @@ impl App {
         let next = &mut self.next;
         next.clear();
         let focused = self.workspace.focused();
+        let mut ime_area = None;
         for (id, area) in &self.view.panes {
             let Some(pane) = self.workspace.pane_mut(*id) else {
                 continue;
@@ -454,6 +473,25 @@ impl App {
             next.cells.extend(screen.cells.iter().map(to_grid_cell));
             if let Some(bar) = self.search.as_ref().filter(|b| b.pane == *id) {
                 bar.draw(&mut next.cells[start..start + screen.cols]);
+            }
+            if focused == Some(*id)
+                && let Some((row, col)) = screen.cursor
+            {
+                let at = start + row * screen.cols;
+                if let Some(preedit) = self.preedit.as_ref().filter(|_| self.search.is_none()) {
+                    preedit.draw(
+                        &mut next.cells[at..at + screen.cols],
+                        col,
+                        screen.foreground,
+                        screen.background,
+                    );
+                }
+                ime_area = Some([
+                    (area.x + col as f32 * m.cell.width) as u32,
+                    (area.y + row as f32 * m.cell.height) as u32,
+                    m.cell.width.ceil() as u32,
+                    m.cell.height.ceil() as u32,
+                ]);
             }
             next.grids.push(GridPlacement {
                 x: area.x,
@@ -491,6 +529,13 @@ impl App {
                 rows: 1,
             });
         }
+        self.set_ime_area(ime_area);
+    }
+
+    fn track_placement(&mut self) {
+        if let Some(window) = &self.window {
+            self.placement = placement::current(window, self.placement);
+        }
     }
 
     fn request_redraw(&self) {
@@ -511,7 +556,10 @@ impl ApplicationHandler<AppEvent> for App {
         if self.window.is_some() {
             return;
         }
-        let attrs = Window::default_attributes().with_title("Argus");
+        let mut attrs = Window::default_attributes().with_title("Argus");
+        if let Some(saved) = self.placement {
+            attrs = placement::apply(attrs, saved, event_loop);
+        }
         let window = match event_loop.create_window(attrs) {
             Ok(w) => {
                 diag::checkpoint("window");
@@ -523,6 +571,7 @@ impl ApplicationHandler<AppEvent> for App {
                 return;
             }
         };
+        window.set_ime_allowed(true);
         let size = window.inner_size();
         self.scale = window.scale_factor() as f32;
         self.pacer.set_refresh(
@@ -546,6 +595,7 @@ impl ApplicationHandler<AppEvent> for App {
             }
         }
         self.window = Some(window);
+        self.track_placement();
         if !self.new_tab() {
             event_loop.exit();
             return;
@@ -556,6 +606,9 @@ impl ApplicationHandler<AppEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if std::mem::take(&mut self.placement_stale) {
+            self.track_placement();
+        }
         if self.quit {
             event_loop.exit();
             return;
@@ -577,6 +630,9 @@ impl ApplicationHandler<AppEvent> for App {
             outputs,
         } = self.stats;
         log::info!("frames presented {presented}, skipped {skipped}, pty outputs {outputs}");
+        if let (Some(path), Some(placement)) = (&self.placement_path, self.placement) {
+            placement::save(path, placement);
+        }
     }
 
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: AppEvent) {
@@ -608,7 +664,10 @@ impl ApplicationHandler<AppEvent> for App {
                 is_synthetic,
                 ..
             } if !is_synthetic => self.on_key(&event),
-            WindowEvent::Focused(false) => self.held_keys.clear(),
+            WindowEvent::Focused(false) => {
+                self.held_keys.clear();
+                self.preedit = None;
+            }
             WindowEvent::CursorMoved { position, .. } => self.on_cursor_moved(position),
             WindowEvent::MouseInput { state, button, .. } => self.on_mouse_button(state, button),
             WindowEvent::MouseWheel { delta, .. } => self.on_wheel(delta),
@@ -616,8 +675,11 @@ impl ApplicationHandler<AppEvent> for App {
                 if let Some(renderer) = &mut self.renderer {
                     renderer.resize(size.width, size.height);
                 }
+                self.placement_stale = true;
                 self.relayout();
             }
+            WindowEvent::Moved(_) => self.placement_stale = true,
+            WindowEvent::Ime(ime) => self.on_ime(ime),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 self.scale = scale_factor as f32;
                 if let Some(renderer) = &mut self.renderer {
@@ -739,7 +801,12 @@ fn main() -> Result<()> {
     let event_loop = EventLoop::<AppEvent>::with_user_event().build()?;
     diag::checkpoint("event loop");
     event_loop.set_control_flow(ControlFlow::Wait);
-    let mut app = App::new(event_loop.create_proxy(), settings, config_path);
+    let mut app = App::new(
+        event_loop.create_proxy(),
+        settings,
+        config_path,
+        placement::path(),
+    );
     event_loop.run_app(&mut app)?;
     Ok(())
 }

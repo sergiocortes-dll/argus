@@ -177,6 +177,7 @@ dependencies = [
  "serde",
  "terminal-infra",
  "toml",
+ "unicode-width",
  "windows-sys 0.61.2",
  "winit",
 ]

@@ -171,9 +171,13 @@ impl File {
 }
 
 /// `~/.argus/config.toml`.
-pub(crate) fn path() -> Option<PathBuf> {
+pub(crate) fn dir() -> Option<PathBuf> {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
-    Some(Path::new(&home).join(".argus").join("config.toml"))
+    Some(Path::new(&home).join(".argus"))
+}
+
+pub(crate) fn path() -> Option<PathBuf> {
+    Some(dir()?.join("config.toml"))
 }
 
 pub(crate) fn load(path: &Path) -> Result<Settings, String> {

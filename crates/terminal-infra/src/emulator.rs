@@ -30,8 +30,11 @@ pub struct Screen {
     pub cols: usize,
     pub rows: usize,
     pub background: [u8; 3],
+    pub foreground: [u8; 3],
     /// Row-major, `cols * rows` cells.
     pub cells: Vec<ScreenCell>,
+    /// (row, col) of the cursor when it is in view, drawn or not.
+    pub cursor: Option<(usize, usize)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -363,6 +366,8 @@ impl Emulator {
         screen.cols = cols;
         screen.rows = rows;
         screen.background = to_array(background);
+        screen.foreground = to_array(self.palette.foreground);
+        screen.cursor = None;
         let cells = &mut screen.cells;
         cells.clear();
         cells.resize(cols * rows, blank);
@@ -414,12 +419,14 @@ impl Emulator {
         let cursor = content.cursor;
         let cursor_row = cursor.point.line.0 + offset;
         let cursor_col = cursor.point.column.0;
-        if show_cursor
-            && cursor.shape != CursorShape::Hidden
+        let in_view = cursor.shape != CursorShape::Hidden
             && cursor_row >= 0
             && (cursor_row as usize) < rows
-            && cursor_col < cols
-        {
+            && cursor_col < cols;
+        if in_view {
+            screen.cursor = Some((cursor_row as usize, cursor_col));
+        }
+        if show_cursor && in_view {
             let cell = &mut cells[cursor_row as usize * cols + cursor_col];
             let cursor_color = colors[alacritty_terminal::vte::ansi::NamedColor::Cursor]
                 .unwrap_or(self.palette.cursor);
@@ -493,6 +500,7 @@ mod tests {
         let screen = emu.screen();
         let palette = Palette::default();
         assert_eq!(screen.cells[1].bg, to_array(palette.cursor));
+        assert_eq!(screen.cursor, Some((0, 1)));
     }
 
     #[test]
