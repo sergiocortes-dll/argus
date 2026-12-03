@@ -64,6 +64,10 @@ impl App {
             }
             _ => return,
         };
+        if self.search.is_some() {
+            self.search_type(text.lines().next().unwrap_or_default());
+            return;
+        }
         let Some(pane) = self.workspace.focused_pane_mut() else {
             return;
         };

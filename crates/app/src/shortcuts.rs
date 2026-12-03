@@ -18,6 +18,7 @@ pub(crate) enum Action {
     Focus(Direction),
     Copy,
     Paste,
+    Search,
 }
 
 /// Config names; `select_tab` is bound to a modifier plus `digit` (1..9).
@@ -35,6 +36,7 @@ const ACTIONS: &[(&str, Action)] = &[
     ("focus_down", Action::Focus(Direction::Down)),
     ("copy", Action::Copy),
     ("paste", Action::Paste),
+    ("search", Action::Search),
 ];
 
 #[cfg(not(target_os = "macos"))]
@@ -52,6 +54,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("focus_down", "alt+down"),
     ("copy", "ctrl+shift+c"),
     ("paste", "ctrl+shift+v"),
+    ("search", "ctrl+shift+f"),
 ];
 
 #[cfg(target_os = "macos")]
@@ -69,6 +72,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("focus_down", "cmd+alt+down"),
     ("copy", "cmd+c"),
     ("paste", "cmd+v"),
+    ("search", "cmd+f"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

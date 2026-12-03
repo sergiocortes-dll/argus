@@ -4,10 +4,10 @@ use render::{CellSize, GridCell, Quad};
 
 use crate::layout::{Area, Axis};
 
-const TAB_FG: [u8; 3] = [0x8a, 0x93, 0xa3];
+pub(crate) const TAB_FG: [u8; 3] = [0x8a, 0x93, 0xa3];
 const TAB_BG: [u8; 3] = [0x1a, 0x1f, 0x27];
-const ACTIVE_FG: [u8; 3] = [0xea, 0xea, 0xea];
-const ACTIVE_BG: [u8; 3] = [0x2a, 0x3f, 0x5c];
+pub(crate) const ACTIVE_FG: [u8; 3] = [0xea, 0xea, 0xea];
+pub(crate) const ACTIVE_BG: [u8; 3] = [0x2a, 0x3f, 0x5c];
 const DIVIDER: [u8; 3] = [0x2a, 0x2f, 0x38];
 const MAX_LABEL: usize = 24;
 
@@ -133,7 +133,7 @@ fn truncate(label: &str) -> String {
     short
 }
 
-fn cell(ch: char, fg: [u8; 3], bg: [u8; 3], bold: bool) -> GridCell {
+pub(crate) fn cell(ch: char, fg: [u8; 3], bg: [u8; 3], bold: bool) -> GridCell {
     GridCell {
         ch,
         fg,

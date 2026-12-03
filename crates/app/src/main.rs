@@ -4,6 +4,7 @@ mod frame;
 mod layout;
 mod pane;
 mod pointer;
+mod search;
 mod shortcuts;
 mod view;
 mod workspace;
@@ -84,6 +85,7 @@ struct App {
     held_keys: HashSet<PhysicalKey>,
     quit: bool,
     settings: Settings,
+    search: Option<search::SearchBar>,
     config_path: Option<PathBuf>,
     _config_watcher: Option<notify::RecommendedWatcher>,
 }
@@ -126,6 +128,7 @@ impl App {
             held_keys: HashSet::new(),
             quit: false,
             settings,
+            search: None,
             config_path,
             _config_watcher: watcher,
         }
@@ -151,8 +154,14 @@ impl App {
             },
             _ => return,
         };
+        if self.search.is_some() && self.search_key(&key) {
+            return;
+        }
         if let Some(action) = self.settings.keymap.action(&key, self.mods, self.logo) {
             self.perform(action);
+            return;
+        }
+        if self.search.is_some() {
             return;
         }
         let (mods, logo) = (self.mods, self.logo);
@@ -213,6 +222,10 @@ impl App {
             }
             Action::Paste => {
                 self.clipboard_action(clipboard::ClipboardAction::Paste);
+                false
+            }
+            Action::Search => {
+                self.open_search();
                 false
             }
         };
@@ -423,6 +436,7 @@ impl App {
 
     /// Panes first, then the tab bar; dividers are quads below the cells.
     fn build_frame(&mut self, m: Metrics) {
+        self.sync_search();
         let next = &mut self.next;
         next.clear();
         let focused = self.workspace.focused();
@@ -436,7 +450,11 @@ impl App {
             if focused == Some(*id) || next.grids.is_empty() {
                 next.background = screen.background;
             }
+            let start = next.cells.len();
             next.cells.extend(screen.cells.iter().map(to_grid_cell));
+            if let Some(bar) = self.search.as_ref().filter(|b| b.pane == *id) {
+                bar.draw(&mut next.cells[start..start + screen.cols]);
+            }
             next.grids.push(GridPlacement {
                 x: area.x,
                 y: area.y,

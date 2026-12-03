@@ -15,6 +15,9 @@ foreground = "#d8dce3"
 background = "#0a0d12"
 cursor = "#d8dce3"
 selection = "#2a3f5c"
+search_match = "#59491d"
+# The current match; its text takes the background color.
+search_focus = "#e5a50a"
 # black, red, green, yellow, blue, magenta, cyan, white, then the bright ones.
 ansi = [
   "#1d1f21", "#cc6666", "#b5bd68", "#f0c674", "#81a2be", "#b294bb", "#8abeb7", "#c5c8c6",
@@ -47,6 +50,7 @@ ansi = [
 # focus_down = "alt+down"
 # copy = "ctrl+shift+c"
 # paste = "ctrl+shift+v"
+# search = "ctrl+shift+f"
 
 [gpu]
 # Vulkan drivers Argus may load, e.g. "*amd*" to keep a hybrid laptop's

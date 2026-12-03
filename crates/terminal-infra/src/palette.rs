@@ -30,6 +30,9 @@ pub struct Palette {
     pub background: Rgb,
     pub cursor: Rgb,
     pub selection: Rgb,
+    pub search_match: Rgb,
+    /// The current search match; drawn with the background color as text.
+    pub search_focus: Rgb,
     indexed: [Rgb; 256],
 }
 
@@ -51,6 +54,8 @@ impl Default for Palette {
             background: rgb(0x0a, 0x0d, 0x12),
             cursor: rgb(0xd8, 0xdc, 0xe3),
             selection: rgb(0x2a, 0x3f, 0x5c),
+            search_match: rgb(0x59, 0x49, 0x1d),
+            search_focus: rgb(0xe5, 0xa5, 0x0a),
             indexed,
         }
     }
@@ -63,6 +68,8 @@ pub enum PaletteSlot {
     Background,
     Cursor,
     Selection,
+    SearchMatch,
+    SearchFocus,
     /// One of the 16 ANSI colors.
     Ansi(usize),
 }
@@ -75,6 +82,8 @@ impl Palette {
             PaletteSlot::Background => self.background = color,
             PaletteSlot::Cursor => self.cursor = color,
             PaletteSlot::Selection => self.selection = color,
+            PaletteSlot::SearchMatch => self.search_match = color,
+            PaletteSlot::SearchFocus => self.search_focus = color,
             PaletteSlot::Ansi(i) if i < 16 => self.indexed[i] = color,
             PaletteSlot::Ansi(_) => {}
         }

@@ -54,6 +54,8 @@ struct ThemeSection {
     background: Option<Hex>,
     cursor: Option<Hex>,
     selection: Option<Hex>,
+    search_match: Option<Hex>,
+    search_focus: Option<Hex>,
     /// The 16 ANSI colors: black, red, green, yellow, blue, magenta, cyan, white, then bright.
     ansi: Option<Vec<Hex>>,
 }
@@ -120,6 +122,8 @@ impl File {
             (PaletteSlot::Background, theme.background),
             (PaletteSlot::Cursor, theme.cursor),
             (PaletteSlot::Selection, theme.selection),
+            (PaletteSlot::SearchMatch, theme.search_match),
+            (PaletteSlot::SearchFocus, theme.search_focus),
         ];
         for (slot, color) in named {
             if let Some(Hex(rgb)) = color {
