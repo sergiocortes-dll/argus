@@ -10,32 +10,22 @@ pub(crate) enum ClipboardAction {
     Paste,
 }
 
-/// Ctrl+Shift+C/V everywhere and Cmd+C/V on macOS. Ctrl+C copies only while something is
-/// selected (otherwise it stays an interrupt); Ctrl+V pastes on Windows unless the shell
-/// handles it.
-pub(crate) fn shortcut(
+/// Plain Ctrl+C copies only while something is selected (otherwise it stays an interrupt);
+/// plain Ctrl+V pastes on Windows unless the shell handles it. The configurable copy and
+/// paste keys live in the keymap.
+pub(crate) fn plain_ctrl(
     base: &str,
     mods: Mods,
     logo: bool,
     has_selection: bool,
     shell_pastes: bool,
 ) -> Option<ClipboardAction> {
-    let action = match base {
-        "c" | "C" => ClipboardAction::Copy,
-        "v" | "V" => ClipboardAction::Paste,
-        _ => return None,
-    };
-    if mods.alt {
+    if !mods.ctrl || mods.shift || mods.alt || logo {
         return None;
     }
-    let primary = (mods.ctrl && mods.shift) || (cfg!(target_os = "macos") && logo && !mods.ctrl);
-    if primary {
-        return Some(action);
-    }
-    let plain_ctrl = mods.ctrl && !mods.shift && !logo;
-    match action {
-        ClipboardAction::Copy if plain_ctrl && has_selection => Some(action),
-        ClipboardAction::Paste if plain_ctrl && cfg!(windows) && !shell_pastes => Some(action),
+    match base {
+        "c" | "C" if has_selection => Some(ClipboardAction::Copy),
+        "v" | "V" if cfg!(windows) && !shell_pastes => Some(ClipboardAction::Paste),
         _ => None,
     }
 }
@@ -112,52 +102,36 @@ mod tests {
         ctrl: true,
         alt: false,
     };
-    const CTRL_SHIFT: Mods = Mods {
-        shift: true,
-        ctrl: true,
-        alt: false,
-    };
-
-    #[test]
-    fn ctrl_shift_copies_and_pastes() {
-        assert_eq!(
-            shortcut("C", CTRL_SHIFT, false, false, false),
-            Some(ClipboardAction::Copy)
-        );
-        assert_eq!(
-            shortcut("v", CTRL_SHIFT, false, false, false),
-            Some(ClipboardAction::Paste)
-        );
-    }
 
     #[test]
     fn ctrl_c_copies_only_with_a_selection() {
         assert_eq!(
-            shortcut("c", CTRL, false, true, false),
+            plain_ctrl("c", CTRL, false, true, false),
             Some(ClipboardAction::Copy)
         );
-        assert_eq!(shortcut("c", CTRL, false, false, false), None);
+        assert_eq!(plain_ctrl("c", CTRL, false, false, false), None);
     }
 
     #[test]
-    fn altgr_and_other_keys_are_ignored() {
+    fn other_modifiers_and_keys_are_ignored() {
         let altgr = Mods { alt: true, ..CTRL };
-        assert_eq!(shortcut("c", altgr, false, true, false), None);
-        assert_eq!(shortcut("x", CTRL_SHIFT, false, true, false), None);
-        assert_eq!(shortcut("v", Mods::default(), false, false, false), None);
+        let shift = Mods {
+            shift: true,
+            ..CTRL
+        };
+        assert_eq!(plain_ctrl("c", altgr, false, true, false), None);
+        assert_eq!(plain_ctrl("c", shift, false, true, false), None);
+        assert_eq!(plain_ctrl("x", CTRL, false, true, false), None);
+        assert_eq!(plain_ctrl("v", Mods::default(), false, false, false), None);
     }
 
     #[cfg(windows)]
     #[test]
     fn ctrl_v_pastes_on_windows_unless_the_shell_does() {
         assert_eq!(
-            shortcut("v", CTRL, false, false, false),
+            plain_ctrl("v", CTRL, false, false, false),
             Some(ClipboardAction::Paste)
         );
-        assert_eq!(shortcut("v", CTRL, false, false, true), None);
-        assert_eq!(
-            shortcut("v", CTRL_SHIFT, false, false, true),
-            Some(ClipboardAction::Paste)
-        );
+        assert_eq!(plain_ctrl("v", CTRL, false, false, true), None);
     }
 }

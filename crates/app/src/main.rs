@@ -1,4 +1,5 @@
 mod clipboard;
+mod config;
 mod frame;
 mod layout;
 mod pane;
@@ -8,15 +9,17 @@ mod view;
 mod workspace;
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::Result;
+use config::Settings;
 use frame::{FramePacer, Pace};
 use layout::{Area, Axis, PaneId};
 use pane::Pane;
 use pointer::Pointer;
-use render::{FontConfig, GridCell, GridPlacement, Quad, Renderer};
+use render::{GridCell, GridPlacement, Quad, Renderer};
 use shortcuts::Action;
 use terminal_infra::{Key, Mods, NamedKey, PtyEvent, ScreenCell, encode_key};
 use view::Metrics;
@@ -29,6 +32,7 @@ use winit::window::{Window, WindowId};
 #[derive(Debug)]
 enum AppEvent {
     Pty(PaneId, PtyEvent),
+    ConfigChanged,
 }
 
 /// Geometry of the active tab, recomputed on every layout change.
@@ -79,6 +83,9 @@ struct App {
     /// Keys pressed while focused, to drop auto-repeat of keys pressed in another window.
     held_keys: HashSet<PhysicalKey>,
     quit: bool,
+    settings: Settings,
+    config_path: Option<PathBuf>,
+    _config_watcher: Option<notify::RecommendedWatcher>,
 }
 
 #[derive(Default)]
@@ -89,7 +96,17 @@ struct Stats {
 }
 
 impl App {
-    fn new(proxy: EventLoopProxy<AppEvent>) -> Self {
+    fn new(
+        proxy: EventLoopProxy<AppEvent>,
+        settings: Settings,
+        config_path: Option<PathBuf>,
+    ) -> Self {
+        let watcher = config_path.as_deref().and_then(|path| {
+            let proxy = proxy.clone();
+            config::watch(path, move || {
+                let _ = proxy.send_event(AppEvent::ConfigChanged);
+            })
+        });
         Self {
             proxy,
             window: None,
@@ -108,6 +125,9 @@ impl App {
             clipboard: None,
             held_keys: HashSet::new(),
             quit: false,
+            settings,
+            config_path,
+            _config_watcher: watcher,
         }
     }
 
@@ -131,7 +151,7 @@ impl App {
             },
             _ => return,
         };
-        if let Some(action) = shortcuts::action(&key, self.mods, self.logo) {
+        if let Some(action) = self.settings.keymap.action(&key, self.mods, self.logo) {
             self.perform(action);
             return;
         }
@@ -140,7 +160,7 @@ impl App {
             return;
         };
         if let Key::Char { base, .. } = key
-            && let Some(action) = clipboard::shortcut(
+            && let Some(action) = clipboard::plain_ctrl(
                 base,
                 mods,
                 logo,
@@ -187,6 +207,14 @@ impl App {
                 .focused()
                 .and_then(|from| layout::neighbor(&self.view.panes, from, dir))
                 .is_some_and(|to| self.workspace.focus(to)),
+            Action::Copy => {
+                self.clipboard_action(clipboard::ClipboardAction::Copy);
+                false
+            }
+            Action::Paste => {
+                self.clipboard_action(clipboard::ClipboardAction::Paste);
+                false
+            }
         };
         if changed {
             self.relayout();
@@ -206,7 +234,13 @@ impl App {
             None => self.window_grid(),
         };
         let id = self.workspace.reserve_id();
-        let pane = Pane::spawn(id, size, self.proxy.clone());
+        let pane = Pane::spawn(
+            id,
+            size,
+            &self.settings.shell,
+            &self.settings.palette,
+            self.proxy.clone(),
+        );
         pane.is_running().then_some((id, pane))
     }
 
@@ -282,6 +316,45 @@ impl App {
             }
         }
         self.redraw_now();
+    }
+
+    /// A broken file is reported and the running config kept.
+    fn reload_config(&mut self) {
+        let Some(path) = &self.config_path else {
+            return;
+        };
+        let settings = match config::load(path) {
+            Ok(settings) => settings,
+            Err(e) => {
+                log::error!("config {}: {e}", path.display());
+                return;
+            }
+        };
+        if settings == self.settings {
+            return;
+        }
+        log::info!("config reloaded");
+        if settings.vulkan_drivers != self.settings.vulkan_drivers {
+            log::info!("gpu.vulkan_drivers applies after a restart");
+        }
+        if settings.shell != self.settings.shell {
+            log::info!("shell applies to new panes");
+        }
+        if settings.palette != self.settings.palette {
+            for pane in self.workspace.panes_mut() {
+                pane.emulator.set_palette(settings.palette.clone());
+            }
+        }
+        let font_changed = self
+            .renderer
+            .as_mut()
+            .is_some_and(|r| r.set_font(settings.font.clone()));
+        self.settings = settings;
+        if font_changed {
+            self.relayout();
+        } else {
+            self.redraw_now();
+        }
     }
 
     fn update_title(&self) {
@@ -444,7 +517,7 @@ impl ApplicationHandler<AppEvent> for App {
             size.width,
             size.height,
             self.scale,
-            FontConfig::default(),
+            self.settings.font.clone(),
         );
         match pollster::block_on(init) {
             Ok(renderer) => self.renderer = Some(renderer),
@@ -495,6 +568,7 @@ impl ApplicationHandler<AppEvent> for App {
                 log::info!("pane {id} shell exited: {code:?}");
                 self.close_pane(id);
             }
+            AppEvent::ConfigChanged => self.reload_config(),
         }
     }
 
@@ -598,17 +672,19 @@ fn to_grid_cell(c: &ScreenCell) -> GridCell {
 }
 
 /// On hybrid laptops, implicit layers (OBS, overlays) and the discrete GPU's driver each wake
-/// that GPU (~1 s). Implicit layers are always skipped; `ARGUS_VULKAN_DRIVERS` (e.g. `*amd*`)
-/// restricts drivers for Argus only. Values the user already set win.
+/// that GPU (~1 s). Implicit layers are always skipped; `ARGUS_VULKAN_DRIVERS` or
+/// `gpu.vulkan_drivers` (e.g. `*amd*`) restricts drivers for Argus only. `VK_*` values the
+/// user already set win.
 #[allow(unsafe_code)]
-fn configure_vulkan_loader() {
+fn configure_vulkan_loader(drivers: Option<&str>) {
     let mut vars = vec![("VK_LOADER_LAYERS_DISABLE", "~implicit~".into())];
-    if let Some(drivers) = std::env::var_os("ARGUS_VULKAN_DRIVERS") {
+    let drivers = std::env::var_os("ARGUS_VULKAN_DRIVERS").or_else(|| drivers.map(Into::into));
+    if let Some(drivers) = drivers {
         vars.push(("VK_LOADER_DRIVERS_SELECT", drivers));
     }
     for (name, value) in vars {
         if std::env::var_os(name).is_none() {
-            // SAFETY: called first in `main`, before any other thread exists.
+            // SAFETY: called in `main` before any other thread exists.
             unsafe { std::env::set_var(name, value) };
         }
     }
@@ -626,16 +702,26 @@ fn enable_ctrl_c() {
 }
 
 fn main() -> Result<()> {
-    configure_vulkan_loader();
     diag::start();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     diag::checkpoint("process start");
+    let config_path = config::path();
+    let settings = match config_path.as_deref().map(config::load) {
+        Some(Ok(settings)) => settings,
+        Some(Err(e)) => {
+            log::error!("config: {e}; using defaults");
+            Settings::default()
+        }
+        None => Settings::default(),
+    };
+    configure_vulkan_loader(settings.vulkan_drivers.as_deref());
+    diag::checkpoint("config");
     #[cfg(windows)]
     enable_ctrl_c();
     let event_loop = EventLoop::<AppEvent>::with_user_event().build()?;
     diag::checkpoint("event loop");
     event_loop.set_control_flow(ControlFlow::Wait);
-    let mut app = App::new(event_loop.create_proxy());
+    let mut app = App::new(event_loop.create_proxy(), settings, config_path);
     event_loop.run_app(&mut app)?;
     Ok(())
 }

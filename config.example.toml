@@ -1,0 +1,54 @@
+# Argus configuration. Copy to ~/.argus/config.toml (on Windows,
+# %USERPROFILE%\.argus\config.toml). Every setting is optional; the values
+# below are the defaults. Changes apply on save, except where noted.
+
+[font]
+# Any installed monospace family; unset uses Cascadia Mono, Consolas or
+# Courier New on Windows, SF Mono or Menlo on macOS, DejaVu Sans Mono on Linux.
+# family = "Cascadia Mono"
+size = 14.0
+line_height = 1.25
+
+[theme]
+# "#rrggbb" colors. Programs can still change them while they run (OSC 4/10/11).
+foreground = "#d8dce3"
+background = "#0a0d12"
+cursor = "#d8dce3"
+selection = "#2a3f5c"
+# black, red, green, yellow, blue, magenta, cyan, white, then the bright ones.
+ansi = [
+  "#1d1f21", "#cc6666", "#b5bd68", "#f0c674", "#81a2be", "#b294bb", "#8abeb7", "#c5c8c6",
+  "#666666", "#d54e53", "#b9ca4a", "#e7c547", "#7aa6da", "#c397d8", "#70c0b1", "#eaeaea",
+]
+
+[shell]
+# Applies to panes opened after the change. Unset: pwsh, then Windows PowerShell
+# on Windows; $SHELL elsewhere.
+# program = "pwsh.exe"
+# args = ["-NoLogo"]
+
+[keybindings]
+# Modifiers: ctrl, shift, alt, cmd (Windows key outside macOS). Keys: a letter
+# or symbol, tab, enter, escape, space, backspace, up, down, left, right, home,
+# end, pageup, pagedown, insert, delete, f1..f12. Use a list for several keys
+# and "none" to unbind. select_tab takes a modifier plus "digit" (1..9).
+# Plain Ctrl+C (with a selection) and Ctrl+V on Windows always copy and paste.
+# Defaults on Windows and Linux; macOS uses cmd instead of ctrl+shift.
+# new_tab = "ctrl+shift+t"
+# close_pane = "ctrl+shift+w"
+# next_tab = "ctrl+tab"
+# previous_tab = "ctrl+shift+tab"
+# select_tab = "ctrl+digit"
+# split_right = "ctrl+shift+d"
+# split_down = "ctrl+shift+e"
+# focus_left = "alt+left"
+# focus_right = "alt+right"
+# focus_up = "alt+up"
+# focus_down = "alt+down"
+# copy = "ctrl+shift+c"
+# paste = "ctrl+shift+v"
+
+[gpu]
+# Vulkan drivers Argus may load, e.g. "*amd*" to keep a hybrid laptop's
+# discrete GPU asleep. Applies after a restart; ARGUS_VULKAN_DRIVERS wins.
+# vulkan_drivers = "*amd*"

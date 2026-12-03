@@ -24,7 +24,7 @@ const fn rgb(r: u8, g: u8, b: u8) -> Rgb {
     Rgb { r, g, b }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Palette {
     pub foreground: Rgb,
     pub background: Rgb,
@@ -56,7 +56,30 @@ impl Default for Palette {
     }
 }
 
+/// A color a theme can change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaletteSlot {
+    Foreground,
+    Background,
+    Cursor,
+    Selection,
+    /// One of the 16 ANSI colors.
+    Ansi(usize),
+}
+
 impl Palette {
+    pub fn set(&mut self, slot: PaletteSlot, [r, g, b]: [u8; 3]) {
+        let color = rgb(r, g, b);
+        match slot {
+            PaletteSlot::Foreground => self.foreground = color,
+            PaletteSlot::Background => self.background = color,
+            PaletteSlot::Cursor => self.cursor = color,
+            PaletteSlot::Selection => self.selection = color,
+            PaletteSlot::Ansi(i) if i < 16 => self.indexed[i] = color,
+            PaletteSlot::Ansi(_) => {}
+        }
+    }
+
     /// `overrides` are colors the running program changed with OSC 4/10/11/12.
     pub(crate) fn resolve(&self, color: Color, overrides: &Colors) -> Rgb {
         match color {
@@ -102,5 +125,16 @@ mod tests {
         assert_eq!(p.indexed[196], rgb(255, 0, 0));
         assert_eq!(p.indexed[232], rgb(8, 8, 8));
         assert_eq!(p.indexed[255], rgb(238, 238, 238));
+    }
+
+    #[test]
+    fn set_changes_named_and_ansi_colors() {
+        let mut p = Palette::default();
+        p.set(PaletteSlot::Background, [1, 2, 3]);
+        p.set(PaletteSlot::Ansi(1), [4, 5, 6]);
+        p.set(PaletteSlot::Ansi(16), [7, 8, 9]);
+        assert_eq!(p.background, rgb(1, 2, 3));
+        assert_eq!(p.indexed[1], rgb(4, 5, 6));
+        assert_eq!(p.indexed[16], rgb(0, 0, 0));
     }
 }

@@ -150,6 +150,11 @@ impl Renderer {
         self.text.set_scale(scale);
     }
 
+    /// Returns whether the font changed, and with it the cell size.
+    pub fn set_font(&mut self, font: FontConfig) -> bool {
+        self.text.set_font(font)
+    }
+
     /// Returns whether a frame reached the screen; `false` means it should be retried.
     pub fn render(&mut self, frame: Frame<'_>) -> Result<bool> {
         let (width, height) = (self.config.width, self.config.height);

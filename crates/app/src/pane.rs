@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use terminal_infra::{Emulator, Pty, PtyGrid, Screen, ShellCommand};
+use terminal_infra::{Emulator, Palette, Pty, PtyGrid, Screen, ShellCommand};
 use winit::event_loop::EventLoopProxy;
 
 use crate::AppEvent;
@@ -22,9 +22,11 @@ impl Pane {
     pub(crate) fn spawn(
         id: PaneId,
         (cols, rows): (usize, usize),
+        command: &ShellCommand,
+        palette: &Palette,
         proxy: EventLoopProxy<AppEvent>,
     ) -> Self {
-        let command = ShellCommand::default_shell();
+        let command = command.clone();
         log::info!("pane {id} shell: {}", command.program);
         let shell_name = Path::new(&command.program).file_stem().map_or_else(
             || command.program.clone(),
@@ -40,8 +42,10 @@ impl Pane {
                 None
             }
         };
+        let mut emulator = Emulator::new(cols, rows);
+        emulator.set_palette(palette.clone());
         Self {
-            emulator: Emulator::new(cols, rows),
+            emulator,
             pty,
             screen: Screen::default(),
             title: None,

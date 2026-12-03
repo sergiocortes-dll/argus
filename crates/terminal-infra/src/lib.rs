@@ -9,7 +9,7 @@ mod shell;
 pub use emulator::{Emulator, GridPos, Screen, ScreenCell, SelectionKind};
 pub use keys::{InputModes, Key, Mods, NamedKey, encode_key};
 pub use mouse::{MouseAction, MouseButton, MouseModes, encode_mouse};
-pub use palette::Palette;
+pub use palette::{Palette, PaletteSlot};
 pub use paste::encode_paste;
 pub use pty::{Pty, PtyEvent, PtyGrid};
 pub use shell::ShellCommand;

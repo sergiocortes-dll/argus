@@ -30,7 +30,8 @@ const CURATED: &[&str] = &[
     "Nirmala.ttc",
 ];
 
-pub(crate) fn font_system(family: Option<&str>) -> FontSystem {
+/// Returns the font system and whether every system font was loaded.
+pub(crate) fn font_system(family: Option<&str>) -> (FontSystem, bool) {
     let mut db = Database::new();
     load_curated(&mut db);
     let missing = match family {
@@ -45,7 +46,22 @@ pub(crate) fn font_system(family: Option<&str>) -> FontSystem {
     }
     log::info!("fonts loaded: {} faces", db.len());
     let locale = sys_locale::get_locale().unwrap_or_else(|| "en-US".to_owned());
-    FontSystem::new_with_locale_and_db(locale, db)
+    (FontSystem::new_with_locale_and_db(locale, db), missing)
+}
+
+/// Loads every system font once if `family` is not among the loaded ones.
+pub(crate) fn ensure_family(fonts: &mut FontSystem, family: &str, all_loaded: &mut bool) {
+    if has_family(fonts.db(), family) {
+        return;
+    }
+    if !*all_loaded {
+        *all_loaded = true;
+        fonts.db_mut().load_system_fonts();
+        log::info!("fonts loaded: {} faces", fonts.db().len());
+    }
+    if !has_family(fonts.db(), family) {
+        log::warn!("font family {family:?} not found, using fallback");
+    }
 }
 
 fn has_family(db: &Database, name: &str) -> bool {

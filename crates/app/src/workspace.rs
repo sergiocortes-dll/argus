@@ -118,6 +118,10 @@ impl<P> Workspace<P> {
         self.panes.get_mut(&id)
     }
 
+    pub(crate) fn panes_mut(&mut self) -> impl Iterator<Item = &mut P> {
+        self.panes.values_mut()
+    }
+
     pub(crate) fn focused_pane_mut(&mut self) -> Option<&mut P> {
         let id = self.focused()?;
         self.panes.get_mut(&id)

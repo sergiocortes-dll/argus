@@ -7,7 +7,7 @@ use glyphon::{
 
 use crate::{GridCell, GridPlacement};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FontConfig {
     pub family: Option<String>,
     pub size: f32,
@@ -37,6 +37,7 @@ struct Row {
 
 pub(crate) struct TextGrid {
     font_system: FontSystem,
+    all_fonts: bool,
     swash_cache: SwashCache,
     viewport: Viewport,
     atlas: TextAtlas,
@@ -64,7 +65,7 @@ impl TextGrid {
         font: FontConfig,
         scale: f32,
     ) -> Self {
-        let mut font_system = crate::fonts::font_system(font.family.as_deref());
+        let (mut font_system, all_fonts) = crate::fonts::font_system(font.family.as_deref());
         diag::checkpoint("font system");
         let cache = Cache::new(device);
         let viewport = Viewport::new(device, &cache);
@@ -76,6 +77,7 @@ impl TextGrid {
 
         Self {
             font_system,
+            all_fonts,
             swash_cache: SwashCache::new(),
             viewport,
             atlas,
@@ -100,6 +102,21 @@ impl TextGrid {
         self.scale = scale;
         self.cell = measure_cell(&mut self.font_system, &self.font, scale);
         self.rows.clear();
+    }
+
+    /// Returns whether the font changed.
+    pub(crate) fn set_font(&mut self, font: FontConfig) -> bool {
+        if font == self.font {
+            return false;
+        }
+        if let Some(family) = &font.family {
+            crate::fonts::ensure_family(&mut self.font_system, family, &mut self.all_fonts);
+        }
+        self.font = font;
+        self.cell = measure_cell(&mut self.font_system, &self.font, self.scale);
+        log::info!("cell size: {:?}", self.cell);
+        self.rows.clear();
+        true
     }
 
     /// `cells` holds each grid's rows back to back, in the order of `grids`.
