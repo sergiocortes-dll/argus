@@ -28,3 +28,15 @@ pub fn checkpoint(phase: &str) {
 fn mb(bytes: usize) -> f64 {
     bytes as f64 / (1024.0 * 1024.0)
 }
+
+/// Milliseconds since [`start`].
+pub fn elapsed_ms() -> f64 {
+    START
+        .get()
+        .map_or(0.0, |s| s.elapsed().as_secs_f64() * 1000.0)
+}
+
+/// Resident memory of this process, in MB.
+pub fn rss_mb() -> Option<f64> {
+    memory_stats::memory_stats().map(|m| mb(m.physical_mem))
+}

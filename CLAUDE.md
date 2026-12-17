@@ -1,0 +1,40 @@
+# Argus — maintainer notes
+
+Claude is the only maintainer of this repo. Sergio is the user: he says what he wants and how; everything else (design details, code, verification, commits, pushes) is done here without asking. Talk to him in Spanish; code, comments, commits and docs are in English.
+
+`PLAN.md` holds the goals, architecture and the phase backlog. This file holds how to work and where things stand.
+
+## Status
+
+- Phases 0 and 1 are done (F1-1 … F1-8). Next: Phase 2, teams (F2-1 `teams-domain`).
+- Latest bench (2026-12-17, 5 runs, AMD iGPU laptop, Windows 11): first frame median 313 ms (280–1189), idle RSS with 3 tabs median 108 MB (103–116). Goal: < 300 ms, < 150 MB. Startup is at the edge; GPU device creation and font loading dominate.
+- Known gaps: search results go stale when output arrives while searching; the search bar can hide matches on the pane's top row; Ctrl+C does not interrupt while the search bar is open; the IME composition is not drawn inside the search bar; mouse reporting with vim has not been tried by Sergio.
+
+## Every step
+
+1. Implement in small, focused changes; keep the crate boundaries below.
+2. `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: all clean.
+3. `scripts/bench.sh` (builds release, runs `argus --bench` 5 times, prints medians). Compare with the numbers in Status; investigate any regression before going on.
+4. If the step changes interactive behavior that the bench cannot see (keys, mouse, IME, visuals), ask Sergio to try it by running `! /c/dev/argus/target/release/argus.exe` and list exactly what to check. Do not launch the interactive binary yourself.
+5. Commit (`type(scope): summary`, conventional commits) and push to `origin main`. Update Status above in the same commit when it changes.
+
+## Rules
+
+- Never add `Co-Authored-By` or any AI attribution to commits. Never force push.
+- Code comments: only when needed, one short line. Rationale goes here or in `PLAN.md`.
+- Never commit debug code that logs keystrokes or clipboard contents (it would log passwords).
+- `unsafe` is denied workspace-wide; allow it per function with a `// SAFETY:` line (see `enable_ctrl_c`, `links::open_default`).
+- User data lives in `~/.argus/` (`config.toml`, `state.toml`). `config.example.toml` must equal the defaults (a test checks it).
+- Links only open `https`, `http`, `mailto`; `file://` is only revealed in the file manager, never executed.
+
+## Layout
+
+- `crates/app` — the binary (`argus`): winit event loop, workspace (tabs/splits), input, config, search, IME, links, window placement, bench mode.
+- `crates/render` — wgpu renderer: glyphon text grid, quads, fonts.
+- `crates/terminal-infra` — PTY (portable-pty), VT emulation (alacritty_terminal), key/mouse encoding, palette.
+- `crates/diag` — startup/memory checkpoints (`diag` log target) used by logs and the bench.
+
+## Tooling notes
+
+- Windows, Git Bash. Python edit scripts with Rust escapes (`\x1b`, `\\`) get mangled through heredocs and `sed`; put such text through the Edit tool or a script file in the scratchpad, then grep for control bytes.
+- `RUST_LOG=argus=debug` for app logs; `ARGUS_VULKAN_DRIVERS` or `[gpu] vulkan_drivers` picks the Vulkan driver (Sergio's laptop uses `*amd*` to keep the dGPU asleep).

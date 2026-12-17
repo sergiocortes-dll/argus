@@ -1,3 +1,4 @@
+mod bench;
 mod clipboard;
 mod config;
 mod frame;
@@ -90,6 +91,7 @@ struct App {
     settings: Settings,
     search: Option<search::SearchBar>,
     hovered_link: Option<(PaneId, terminal_infra::Link)>,
+    bench: Option<bench::Bench>,
     preedit: Option<ime::Preedit>,
     /// Last cursor area given to the IME, in physical pixels.
     ime_area: Option<[u32; 4]>,
@@ -142,6 +144,7 @@ impl App {
             settings,
             search: None,
             hovered_link: None,
+            bench: None,
             preedit: None,
             ime_area: None,
             placement: placement_path.as_deref().and_then(placement::load),
@@ -408,6 +411,9 @@ impl App {
             self.update_title();
         }
         self.stats.outputs += 1;
+        if let Some(bench) = &mut self.bench {
+            bench.output();
+        }
         self.pacer.mark_dirty();
     }
 
@@ -446,7 +452,12 @@ impl App {
         std::mem::swap(&mut self.presented, &mut self.next);
         self.stats.presented += 1;
         match self.stats.presented {
-            1 => diag::checkpoint("first frame"),
+            1 => {
+                diag::checkpoint("first frame");
+                if let Some(bench) = &mut self.bench {
+                    bench.first_frame();
+                }
+            }
             100 => diag::checkpoint("frame 100"),
             500 => diag::checkpoint("frame 500"),
             2000 => diag::checkpoint("frame 2000"),
@@ -624,6 +635,7 @@ impl ApplicationHandler<AppEvent> for App {
             }
             Pace::WaitUntil(due) => event_loop.set_control_flow(ControlFlow::WaitUntil(due)),
         }
+        self.bench_tick(event_loop);
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
@@ -633,7 +645,9 @@ impl ApplicationHandler<AppEvent> for App {
             outputs,
         } = self.stats;
         log::info!("frames presented {presented}, skipped {skipped}, pty outputs {outputs}");
-        if let (Some(path), Some(placement)) = (&self.placement_path, self.placement) {
+        if self.bench.is_none()
+            && let (Some(path), Some(placement)) = (&self.placement_path, self.placement)
+        {
             placement::save(path, placement);
         }
     }
@@ -811,6 +825,9 @@ fn main() -> Result<()> {
         config_path,
         placement::path(),
     );
+    if std::env::args().any(|a| a == "--bench") {
+        app.bench = Some(bench::Bench::new());
+    }
     event_loop.run_app(&mut app)?;
     Ok(())
 }
