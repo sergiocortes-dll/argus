@@ -3,6 +3,7 @@ mod config;
 mod frame;
 mod ime;
 mod layout;
+mod links;
 mod pane;
 mod placement;
 mod pointer;
@@ -88,6 +89,7 @@ struct App {
     quit: bool,
     settings: Settings,
     search: Option<search::SearchBar>,
+    hovered_link: Option<(PaneId, terminal_infra::Link)>,
     preedit: Option<ime::Preedit>,
     /// Last cursor area given to the IME, in physical pixels.
     ime_area: Option<[u32; 4]>,
@@ -139,6 +141,7 @@ impl App {
             quit: false,
             settings,
             search: None,
+            hovered_link: None,
             preedit: None,
             ime_area: None,
             placement: placement_path.as_deref().and_then(placement::load),
@@ -657,6 +660,7 @@ impl ApplicationHandler<AppEvent> for App {
                     alt: state.alt_key(),
                 };
                 self.logo = state.super_key();
+                self.refresh_link_hover();
             }
             // Synthetic presses are keys already held when the window gained focus.
             WindowEvent::KeyboardInput {

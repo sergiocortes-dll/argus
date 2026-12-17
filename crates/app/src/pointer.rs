@@ -91,6 +91,7 @@ impl Clicks {
 impl App {
     pub(crate) fn on_cursor_moved(&mut self, position: PhysicalPosition<f64>) {
         self.pointer.position = position;
+        self.refresh_link_hover();
         let Some(pane) = self.pointer.captured().or_else(|| self.pane_at_pointer()) else {
             return;
         };
@@ -142,6 +143,10 @@ impl App {
                 self.relayout();
                 self.update_title();
             }
+            return;
+        }
+        if button == MouseButton::Left && self.link_modifier() && self.open_hovered_link() {
+            self.pointer.swallow_release = true;
             return;
         }
         let Some(pane) = self.pane_at_pointer() else {
@@ -276,7 +281,16 @@ impl App {
         )
     }
 
-    fn pane_at_pointer(&self) -> Option<PaneId> {
+    /// A button is held for a selection or for the program.
+    pub(crate) fn pointer_busy(&self) -> bool {
+        self.pointer.captured().is_some()
+    }
+
+    pub(crate) fn pointer_cell(&self, pane: PaneId) -> Option<GridPos> {
+        self.hit(pane).map(grid_pos)
+    }
+
+    pub(crate) fn pane_at_pointer(&self) -> Option<PaneId> {
         let (x, y) = self.pointer_xy();
         self.view
             .panes

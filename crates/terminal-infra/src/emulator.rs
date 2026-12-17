@@ -4,7 +4,7 @@ use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Boundary, Column, Direction, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
-use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::cell::{Flags, Hyperlink};
 use alacritty_terminal::term::search::{Match, RegexIter, RegexSearch};
 use alacritty_terminal::term::{Config, Term, TermMode, viewport_to_point};
 use alacritty_terminal::vte::ansi::{CursorShape, Processor, Rgb};
@@ -59,6 +59,26 @@ pub struct SearchStatus {
     pub total: usize,
 }
 
+/// A link on screen: an OSC 8 hyperlink or a URL found in the text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    pub uri: String,
+    start: Point,
+    end: Point,
+}
+
+impl Link {
+    fn contains(&self, point: Point) -> bool {
+        self.start <= point && point <= self.end
+    }
+}
+
+/// Schemes a link may use; anything else is not treated as a link.
+pub const LINK_SCHEMES: [&str; 4] = ["https://", "http://", "file://", "mailto:"];
+const URL_PATTERN: &str = r#"(?:https?://|file://|mailto:)[^\s<>"'`{}|\\\^\x00-\x1f\x7f]+"#;
+/// Longest OSC 8 link followed across cells.
+const MAX_LINK_CELLS: usize = 4096;
+
 struct Search {
     regex: RegexSearch,
     focused: Option<Match>,
@@ -111,6 +131,8 @@ pub struct Emulator {
     search: Option<Search>,
     /// Matches on screen, refilled each frame.
     visible_matches: Vec<Match>,
+    url_regex: Option<RegexSearch>,
+    hovered_link: Option<Link>,
 }
 
 impl Emulator {
@@ -127,6 +149,8 @@ impl Emulator {
             palette: Palette::default(),
             search: None,
             visible_matches: Vec::new(),
+            url_regex: None,
+            hovered_link: None,
         }
     }
 
@@ -325,6 +349,65 @@ impl Emulator {
         ));
     }
 
+    /// The link under `pos`, if it uses one of [`LINK_SCHEMES`].
+    pub fn link_at(&mut self, pos: GridPos) -> Option<Link> {
+        let (point, _) = self.grid_point(pos);
+        if let Some(link) = self.term.grid()[point].hyperlink() {
+            return allowed(link.uri()).then(|| self.hyperlink_extent(point, &link));
+        }
+        let start = self.term.line_search_left(point);
+        let end = self.term.line_search_right(point);
+        let regex = match &mut self.url_regex {
+            Some(regex) => regex,
+            empty => empty.insert(RegexSearch::new(URL_PATTERN).ok()?),
+        };
+        let found = RegexIter::new(start, end, Direction::Right, &self.term, regex)
+            .find(|m| m.contains(&point))?;
+        let (start, mut end) = found.into_inner();
+        let mut uri = self.term.bounds_to_string(start, end);
+        let kept = trim_url(&uri).len();
+        for _ in uri[kept..].chars() {
+            end = end.sub(&self.term, Boundary::Grid, 1);
+        }
+        uri.truncate(kept);
+        let link = Link { uri, start, end };
+        (allowed(&link.uri) && link.contains(point)).then_some(link)
+    }
+
+    fn hyperlink_extent(&self, point: Point, link: &Hyperlink) -> Link {
+        let grid = self.term.grid();
+        let same = |p: Point| grid[p].hyperlink().as_ref() == Some(link);
+        let (mut start, mut end) = (point, point);
+        for _ in 0..MAX_LINK_CELLS {
+            let prev = start.sub(&self.term, Boundary::Grid, 1);
+            if prev == start || !same(prev) {
+                break;
+            }
+            start = prev;
+        }
+        for _ in 0..MAX_LINK_CELLS {
+            let next = end.add(&self.term, Boundary::Grid, 1);
+            if next == end || !same(next) {
+                break;
+            }
+            end = next;
+        }
+        Link {
+            uri: link.uri().to_owned(),
+            start,
+            end,
+        }
+    }
+
+    /// Underlines `link` until it is replaced or cleared; returns whether that changed anything.
+    pub fn set_hovered_link(&mut self, link: Option<Link>) -> bool {
+        if self.hovered_link == link {
+            return false;
+        }
+        self.hovered_link = link;
+        true
+    }
+
     fn grid_point(&self, pos: GridPos) -> (Point, Side) {
         let row = pos.row.min(self.term.screen_lines().saturating_sub(1));
         let col = pos.col.min(self.term.columns().saturating_sub(1));
@@ -411,7 +494,11 @@ impl Emulator {
                 bg: to_array(bg),
                 bold: flags.contains(Flags::BOLD),
                 italic: flags.contains(Flags::ITALIC),
-                underline: flags.contains(Flags::UNDERLINE),
+                underline: flags.contains(Flags::UNDERLINE)
+                    || self
+                        .hovered_link
+                        .as_ref()
+                        .is_some_and(|l| l.contains(indexed.point)),
                 spacer: flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER),
             };
         }
@@ -446,6 +533,31 @@ fn escape(query: &str) -> String {
         out.push(c);
     }
     out
+}
+
+pub fn allowed(uri: &str) -> bool {
+    let lower = uri.to_ascii_lowercase();
+    LINK_SCHEMES
+        .iter()
+        .any(|s| lower.starts_with(s) && lower.len() > s.len())
+        && !uri.chars().any(char::is_control)
+}
+
+/// Drops sentence punctuation and unbalanced closing brackets from a URL's end.
+fn trim_url(url: &str) -> &str {
+    let mut url = url;
+    loop {
+        let Some(last) = url.chars().last() else {
+            return url;
+        };
+        let unbalanced =
+            |open, close| last == close && url.matches(open).count() < url.matches(close).count();
+        if ".,:;!?'\"".contains(last) || unbalanced('(', ')') || unbalanced('[', ']') {
+            url = &url[..url.len() - last.len_utf8()];
+        } else {
+            return url;
+        }
+    }
 }
 
 fn to_array(c: Rgb) -> [u8; 3] {
@@ -619,5 +731,42 @@ mod tests {
         assert_eq!(screen.cells[2].bg, to_array(palette.background));
         emu.clear_search();
         assert_eq!(emu.screen().cells[4].bg, to_array(palette.background));
+    }
+
+    #[test]
+    fn urls_are_found_without_trailing_punctuation() {
+        let mut emu = Emulator::new(60, 2);
+        emu.feed(b"see (https://example.com/a_(b)). ok");
+        let link = emu.link_at(at(10, 0)).expect("link");
+        assert_eq!(link.uri, "https://example.com/a_(b)");
+        assert!(emu.link_at(at(33, 0)).is_none());
+        assert!(emu.link_at(at(1, 0)).is_none());
+    }
+
+    #[test]
+    fn urls_wrap_across_lines() {
+        let mut emu = Emulator::new(10, 3);
+        emu.feed(b"x http://a.io/long/path");
+        let link = emu.link_at(at(2, 1)).expect("link");
+        assert_eq!(link.uri, "http://a.io/long/path");
+    }
+
+    #[test]
+    fn osc8_links_cover_their_text_and_other_schemes_are_ignored() {
+        let mut emu = Emulator::new(40, 2);
+        emu.feed(b"a \x1b]8;;file:///C:/tmp\x07here\x1b]8;;\x07 b\r\n");
+        emu.feed(b"\x1b]8;;javascript:alert(1)\x07bad\x1b]8;;\x07");
+        let link = emu.link_at(at(3, 0)).expect("link");
+        assert_eq!(link.uri, "file:///C:/tmp");
+        assert!(emu.link_at(at(1, 0)).is_none());
+        assert!(emu.link_at(at(1, 1)).is_none());
+        assert!(emu.set_hovered_link(Some(link.clone())));
+        assert!(!emu.set_hovered_link(Some(link)));
+        let screen = emu.screen();
+        let underlined: Vec<bool> = screen.cells[..8].iter().map(|c| c.underline).collect();
+        assert_eq!(
+            underlined,
+            [false, false, true, true, true, true, false, false]
+        );
     }
 }
