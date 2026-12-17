@@ -1,5 +1,3 @@
-//! Mouse events to VT reports (normal, UTF-8 and SGR encodings).
-
 use crate::keys::Mods;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,7 +16,6 @@ pub enum MouseAction {
     Motion,
 }
 
-/// Mouse tracking requested by the running program.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MouseModes {
     pub click: bool,
@@ -34,7 +31,6 @@ impl MouseModes {
     }
 }
 
-/// `button` is `None` for motion with no button held. Coordinates are 0-based viewport cells.
 pub fn encode_mouse(
     button: Option<MouseButton>,
     action: MouseAction,
@@ -74,7 +70,6 @@ pub fn encode_mouse(
         return Some(format!("\x1b[<{code};{};{}{suffix}", col + 1, row + 1).into_bytes());
     }
 
-    // Legacy encodings cannot say which button was released.
     let base = if action == MouseAction::Release {
         3
     } else {

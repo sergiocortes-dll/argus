@@ -1,5 +1,3 @@
-//! Keyboard input to VT byte sequences (xterm conventions).
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NamedKey {
     Enter,
@@ -23,7 +21,6 @@ pub enum NamedKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Key<'a> {
     Named(NamedKey),
-    /// The key's character ignoring modifiers (e.g. `c` for Ctrl+C), plus the text it produced.
     Char {
         base: &'a str,
         text: Option<&'a str>,
@@ -42,7 +39,6 @@ impl Mods {
         self.shift || self.ctrl || self.alt
     }
 
-    /// xterm modifier parameter: 1 + shift + 2*alt + 4*ctrl.
     fn param(self) -> u8 {
         1 + u8::from(self.shift) + 2 * u8::from(self.alt) + 4 * u8::from(self.ctrl)
     }
@@ -137,7 +133,7 @@ fn function_code(n: u8) -> Option<u8> {
 }
 
 fn encode_char(base: &str, text: Option<&str>, mods: Mods) -> Option<Vec<u8>> {
-    // On Windows AltGr arrives as Ctrl+Alt; if it produced printable text, that text wins.
+    // AltGr arrives as Ctrl+Alt on Windows; its text wins.
     let altgr_text = mods.ctrl
         && mods.alt
         && text.is_some_and(|t| !t.is_empty() && !t.chars().any(char::is_control));

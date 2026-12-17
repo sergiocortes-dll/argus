@@ -1,5 +1,3 @@
-//! Tabs, each a split tree of panes, and which pane has focus.
-
 use std::collections::HashMap;
 
 use crate::layout::{Axis, Node, PaneId};
@@ -34,7 +32,6 @@ impl<P> Workspace<P> {
         }
     }
 
-    /// Ids are reserved before the pane exists, since its shell reports events with it.
     pub(crate) fn reserve_id(&mut self) -> PaneId {
         self.last_id += 1;
         self.last_id
@@ -49,7 +46,6 @@ impl<P> Workspace<P> {
         self.active = self.tabs.len() - 1;
     }
 
-    /// Splits the focused pane of the active tab and focuses the new one.
     pub(crate) fn split(&mut self, axis: Axis, id: PaneId, pane: P) -> bool {
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return false;
@@ -62,7 +58,6 @@ impl<P> Workspace<P> {
         true
     }
 
-    /// Removes a pane; an emptied tab closes and focus moves to the pane that took its place.
     pub(crate) fn remove(&mut self, id: PaneId) -> Option<P> {
         let pane = self.panes.remove(&id)?;
         let Some(index) = self.tabs.iter().position(|t| t.root.contains(id)) else {
@@ -135,7 +130,6 @@ impl<P> Workspace<P> {
         changed
     }
 
-    /// Next (`1`) or previous (`-1`) tab, wrapping around.
     pub(crate) fn cycle(&mut self, step: isize) -> bool {
         let len = self.tabs.len() as isize;
         if len < 2 {
@@ -145,7 +139,6 @@ impl<P> Workspace<P> {
         self.select(index)
     }
 
-    /// Focuses a pane of the active tab.
     pub(crate) fn focus(&mut self, id: PaneId) -> bool {
         match self.tabs.get_mut(self.active) {
             Some(tab) if tab.focused != id && tab.root.contains(id) => {

@@ -1,5 +1,3 @@
-//! Window geometry: tab bar, pane areas and the chrome drawn around them.
-
 use render::{CellSize, GridCell, Quad};
 
 use crate::layout::{Area, Axis};
@@ -14,7 +12,6 @@ const MAX_LABEL: usize = 24;
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Metrics {
     pub cell: CellSize,
-    /// Window margin and space between panes.
     pub pad: f32,
     pub divider: f32,
 }
@@ -29,7 +26,6 @@ impl Metrics {
     }
 }
 
-/// The tab bar only shows with two or more tabs.
 pub(crate) fn split_window(
     width: u32,
     height: u32,
@@ -69,7 +65,6 @@ pub(crate) fn grid_size(area: Area, cell: CellSize) -> (usize, usize) {
     (cols.max(1), rows.max(1))
 }
 
-/// A thin line centered in the gap between two panes.
 pub(crate) fn divider(axis: Axis, gap: Area, thickness: f32) -> Quad {
     match axis {
         Axis::Horizontal => Quad {
@@ -89,7 +84,6 @@ pub(crate) fn divider(axis: Axis, gap: Area, thickness: f32) -> Quad {
     }
 }
 
-/// One row of cells with a label per tab; returns each tab's column range for clicks.
 pub(crate) fn tab_bar(
     labels: &[&str],
     active: usize,

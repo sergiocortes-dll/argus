@@ -31,7 +31,6 @@ pub struct Palette {
     pub cursor: Rgb,
     pub selection: Rgb,
     pub search_match: Rgb,
-    /// The current search match; drawn with the background color as text.
     pub search_focus: Rgb,
     indexed: [Rgb; 256],
 }
@@ -61,7 +60,6 @@ impl Default for Palette {
     }
 }
 
-/// A color a theme can change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaletteSlot {
     Foreground,
@@ -70,7 +68,6 @@ pub enum PaletteSlot {
     Selection,
     SearchMatch,
     SearchFocus,
-    /// One of the 16 ANSI colors.
     Ansi(usize),
 }
 
@@ -89,7 +86,6 @@ impl Palette {
         }
     }
 
-    /// `overrides` are colors the running program changed with OSC 4/10/11/12.
     pub(crate) fn resolve(&self, color: Color, overrides: &Colors) -> Rgb {
         match color {
             Color::Spec(rgb) => rgb,

@@ -2062,6 +2062,7 @@ dependencies = [
  "diag",
  "glyphon",
  "log",
+ "pollster",
  "sys-locale",
  "wgpu",
 ]

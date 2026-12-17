@@ -1,10 +1,8 @@
-//! Font database setup. Scanning every system font costs ~1 s on Windows, so a
-//! curated set is loaded instead and the full scan is only a fallback.
+// Scanning every system font costs ~1 s on Windows; a curated set is loaded first.
 
 use glyphon::FontSystem;
 use glyphon::fontdb::Database;
 
-/// Preferred monospace families, first installed one wins.
 #[cfg(windows)]
 const MONOSPACE: &[&str] = &["Cascadia Mono", "Consolas", "Courier New"];
 #[cfg(target_os = "macos")]
@@ -12,7 +10,6 @@ const MONOSPACE: &[&str] = &["SF Mono", "Menlo", "Monaco"];
 #[cfg(not(any(windows, target_os = "macos")))]
 const MONOSPACE: &[&str] = &["DejaVu Sans Mono", "Noto Sans Mono", "Liberation Mono"];
 
-/// Monospace faces plus the fallbacks cosmic-text asks for (emoji, symbols, CJK, Indic).
 #[cfg(windows)]
 const CURATED: &[&str] = &[
     "CascadiaMono.ttf",
@@ -30,7 +27,6 @@ const CURATED: &[&str] = &[
     "Nirmala.ttc",
 ];
 
-/// Returns the font system and whether every system font was loaded.
 pub(crate) fn font_system(family: Option<&str>) -> (FontSystem, bool) {
     let mut db = Database::new();
     load_curated(&mut db);
@@ -49,7 +45,6 @@ pub(crate) fn font_system(family: Option<&str>) -> (FontSystem, bool) {
     (FontSystem::new_with_locale_and_db(locale, db), missing)
 }
 
-/// Loads every system font once if `family` is not among the loaded ones.
 pub(crate) fn ensure_family(fonts: &mut FontSystem, family: &str, all_loaded: &mut bool) {
     if has_family(fonts.db(), family) {
         return;

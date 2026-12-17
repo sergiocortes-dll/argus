@@ -1,12 +1,8 @@
-//! Split tree of a tab and its geometry in physical pixels.
-
 pub(crate) type PaneId = u64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Axis {
-    /// Side by side.
     Horizontal,
-    /// Stacked.
     Vertical,
 }
 
@@ -44,7 +40,6 @@ pub(crate) enum Node {
 }
 
 impl Node {
-    /// Puts `new` next to `target`, splitting its space in half.
     pub(crate) fn split(&mut self, target: PaneId, axis: Axis, new: PaneId) -> bool {
         match self {
             Node::Pane(id) if *id == target => {
@@ -63,7 +58,6 @@ impl Node {
         }
     }
 
-    /// The tree without `target`; its sibling takes the parent's place.
     pub(crate) fn without(self, target: PaneId) -> Option<Node> {
         match self {
             Node::Pane(id) => (id != target).then_some(Node::Pane(id)),
@@ -85,7 +79,6 @@ impl Node {
         }
     }
 
-    /// Panes in reading order.
     pub(crate) fn panes(&self, out: &mut Vec<PaneId>) {
         match self {
             Node::Pane(id) => out.push(*id),
@@ -103,7 +96,6 @@ impl Node {
         }
     }
 
-    /// Areas of the panes and of the gaps between them.
     pub(crate) fn layout(
         &self,
         area: Area,
@@ -128,7 +120,6 @@ impl Node {
     }
 }
 
-/// Rounded to whole pixels so text stays sharp.
 fn split_area(area: Area, axis: Axis, ratio: f32, gap: f32) -> (Area, Area, Area) {
     match axis {
         Axis::Horizontal => {
@@ -164,7 +155,6 @@ fn split_area(area: Area, axis: Axis, ratio: f32, gap: f32) -> (Area, Area, Area
     }
 }
 
-/// Closest pane in `dir` that overlaps `from` on the other axis.
 pub(crate) fn neighbor(panes: &[(PaneId, Area)], from: PaneId, dir: Direction) -> Option<PaneId> {
     let (_, a) = panes.iter().find(|(id, _)| *id == from)?;
     panes
@@ -206,7 +196,6 @@ mod tests {
         (panes, gaps)
     }
 
-    /// 1 | 2 on top, 3 below both.
     fn three() -> Node {
         let mut root = Node::Pane(1);
         root.split(1, Axis::Vertical, 3);

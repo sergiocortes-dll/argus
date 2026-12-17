@@ -1,5 +1,4 @@
-//! Opening links: web and mail links go to the default handler; `file://` links are only
-//! shown in the file manager, so a link can never run a program.
+// file:// links are only revealed, never opened, so a link cannot run a program.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -30,7 +29,6 @@ pub(crate) fn open(uri: &str) {
     });
 }
 
-/// The local path of a `file://` URI: host dropped, percent-escapes decoded.
 fn file_path(uri: &str) -> Option<PathBuf> {
     let rest = uri
         .get(..7)?
@@ -58,7 +56,6 @@ fn file_path(uri: &str) -> Option<PathBuf> {
     }
     let path = String::from_utf8(decoded).ok()?;
     if cfg!(windows) {
-        // "/C:/dir" is "C:\dir".
         let path = path
             .strip_prefix('/')
             .filter(|p| p.get(1..2) == Some(":"))?;
@@ -99,7 +96,7 @@ fn open_default(uri: &str) -> std::io::Result<()> {
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let (verb, file) = (wide("open"), wide(uri));
-    // SAFETY: both strings are NUL-terminated and outlive the call; null means no parent window.
+    // SAFETY: NUL-terminated strings that outlive the call.
     let result = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
@@ -110,7 +107,7 @@ fn open_default(uri: &str) -> std::io::Result<()> {
             SW_SHOWNORMAL,
         )
     };
-    // Values above 32 mean success.
+    // Above 32 is success.
     if result as usize > 32 {
         Ok(())
     } else {
@@ -129,7 +126,6 @@ fn open_default(uri: &str) -> std::io::Result<()> {
 }
 
 impl App {
-    /// Ctrl (Cmd on macOS) turns links into clickable ones.
     pub(crate) fn link_modifier(&self) -> bool {
         if cfg!(target_os = "macos") {
             self.logo
@@ -138,7 +134,6 @@ impl App {
         }
     }
 
-    /// Underlines the link under the pointer while the link modifier is held.
     pub(crate) fn refresh_link_hover(&mut self) {
         let found = self.link_under_pointer();
         if self.hovered_link == found {
@@ -175,7 +170,6 @@ impl App {
         Some((pane, link))
     }
 
-    /// Opens the hovered link; returns whether there was one.
     pub(crate) fn open_hovered_link(&mut self) -> bool {
         self.refresh_link_hover();
         let Some((_, link)) = &self.hovered_link else {

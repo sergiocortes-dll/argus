@@ -1,6 +1,3 @@
-//! `argus --bench`: opens 3 tabs, waits until the shells go quiet, prints one `BENCH` line
-//! with startup time and idle memory, and exits. Used by `scripts/bench.sh`.
-
 use std::time::{Duration, Instant};
 
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
@@ -8,7 +5,6 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use crate::App;
 
 const TABS: usize = 3;
-/// No output from any shell for this long counts as idle.
 const QUIET: Duration = Duration::from_secs(3);
 const TIMEOUT: Duration = Duration::from_secs(30);
 const TICK: Duration = Duration::from_millis(250);
@@ -41,9 +37,8 @@ impl Bench {
 }
 
 impl App {
-    /// Drives the bench from `about_to_wait`; keeps the loop ticking until it is done.
-    pub(crate) fn bench_tick(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(bench) = &mut self.bench else {
+    pub(crate) fn bench_tick(&mut self) {
+        let Some(bench) = self.bench.as_mut().filter(|_| !self.quit) else {
             return;
         };
         let now = Instant::now();
@@ -53,7 +48,7 @@ impl App {
             for _ in 1..TABS {
                 self.new_tab();
             }
-            return self.bench_wait(event_loop, now);
+            return;
         }
         let quiet = bench.tabs_opened && now.duration_since(bench.last_output) >= QUIET;
         let timed_out = now.duration_since(bench.started) >= TIMEOUT;
@@ -66,14 +61,14 @@ impl App {
                 "BENCH status={status} first_frame_ms={startup:.1} idle_rss_mb={rss:.1} tabs={tabs}"
             );
             self.quit = true;
-            event_loop.exit();
-            return;
         }
-        self.bench_wait(event_loop, now);
     }
 
-    fn bench_wait(&self, event_loop: &ActiveEventLoop, now: Instant) {
-        let tick = now + TICK;
+    pub(crate) fn bench_wait(&self, event_loop: &ActiveEventLoop) {
+        if self.bench.is_none() {
+            return;
+        }
+        let tick = Instant::now() + TICK;
         let due = match event_loop.control_flow() {
             ControlFlow::WaitUntil(due) => due.min(tick),
             _ => tick,

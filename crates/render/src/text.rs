@@ -64,9 +64,9 @@ impl TextGrid {
         format: wgpu::TextureFormat,
         font: FontConfig,
         scale: f32,
+        fonts: (FontSystem, bool),
     ) -> Self {
-        let (mut font_system, all_fonts) = crate::fonts::font_system(font.family.as_deref());
-        diag::checkpoint("font system");
+        let (mut font_system, all_fonts) = fonts;
         let cache = Cache::new(device);
         let viewport = Viewport::new(device, &cache);
         let mut atlas = TextAtlas::new(device, queue, &cache, format);
@@ -104,7 +104,6 @@ impl TextGrid {
         self.rows.clear();
     }
 
-    /// Returns whether the font changed.
     pub(crate) fn set_font(&mut self, font: FontConfig) -> bool {
         if font == self.font {
             return false;
@@ -119,7 +118,6 @@ impl TextGrid {
         true
     }
 
-    /// `cells` holds each grid's rows back to back, in the order of `grids`.
     pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -172,7 +170,6 @@ impl TextGrid {
         let cell = self.cell;
         let placed = grids.iter().flat_map(|g| (0..g.rows).map(move |r| (g, r)));
         let areas = self.rows.iter().zip(placed).map(|(row, (grid, r))| {
-            // Clip to the grid (plus a cell for overhanging glyphs) so panes do not bleed.
             let right = grid.x + (grid.cols + 1) as f32 * cell.width;
             TextArea {
                 buffer: &row.buffer,

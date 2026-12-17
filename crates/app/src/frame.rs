@@ -1,6 +1,3 @@
-//! Frame pacing: coalesce damage into at most one frame per display refresh, and stay
-//! fully idle (no timers) when nothing changed.
-
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,5 +1,3 @@
-//! Input method: the composition is drawn at the cursor; committed text is typed.
-
 use render::GridCell;
 use unicode_width::UnicodeWidthChar;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -10,12 +8,10 @@ use crate::view::cell;
 
 pub(crate) struct Preedit {
     text: String,
-    /// Byte offset of the IME's cursor in `text`.
     cursor: Option<usize>,
 }
 
 impl Preedit {
-    /// Draws underlined from `col`, clipped at the end of `row`.
     pub(crate) fn draw(&self, row: &mut [GridCell], col: usize, fg: [u8; 3], bg: [u8; 3]) {
         let mut at = col;
         let mut cursor_cell = None;
@@ -86,7 +82,6 @@ impl App {
         pane.write(text.as_bytes());
     }
 
-    /// Keeps the IME's candidate window next to the cursor; `area` is in physical pixels.
     pub(crate) fn set_ime_area(&mut self, area: Option<[u32; 4]>) {
         let (Some(window), Some(area)) = (&self.window, area) else {
             return;

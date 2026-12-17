@@ -1,5 +1,3 @@
-//! Scrollback search: a bar over the focused pane's top-right corner while it is open.
-
 use render::GridCell;
 use terminal_infra::{Key, NamedKey, SearchStatus};
 
@@ -17,7 +15,6 @@ pub(crate) struct SearchBar {
 }
 
 impl SearchBar {
-    /// Draws over the right end of `row`.
     pub(crate) fn draw(&self, row: &mut [GridCell]) {
         let width = row.len().min(WIDTH);
         let start = row.len() - width;
@@ -42,7 +39,6 @@ impl SearchBar {
             }
         }
 
-        // One leading blank, the query's tail if it is too long, the cursor.
         let room = status_start.saturating_sub(3);
         let chars: Vec<char> = self.query.chars().collect();
         let shown = &chars[chars.len().saturating_sub(room)..];
@@ -93,7 +89,6 @@ impl App {
         self.pacer.mark_dirty();
     }
 
-    /// The search belongs to one pane; it closes when focus leaves it.
     pub(crate) fn sync_search(&mut self) {
         let pane = self.search.as_ref().map(|b| b.pane);
         if pane.is_some() && pane != self.workspace.focused() {
@@ -101,8 +96,6 @@ impl App {
         }
     }
 
-    /// Keys that edit or move the search; others fall through to the keymap and are then
-    /// swallowed, so nothing reaches the shell while searching.
     pub(crate) fn search_key(&mut self, key: &Key<'_>) -> bool {
         let (mods, logo) = (self.mods, self.logo);
         let plain = !mods.ctrl && !mods.alt && !logo;
@@ -118,7 +111,7 @@ impl App {
             {
                 self.clipboard_action(crate::clipboard::ClipboardAction::Paste);
             }
-            // AltGr arrives as Ctrl+Alt and still types text.
+            // AltGr arrives as Ctrl+Alt.
             Key::Char {
                 text: Some(text), ..
             } if !logo && (!mods.ctrl || mods.alt) && !text.chars().any(char::is_control) => {
@@ -145,7 +138,6 @@ impl App {
         self.pacer.mark_dirty();
     }
 
-    /// `older` moves up, towards the start of the scrollback.
     fn search_step(&mut self, older: bool) {
         let Some(bar) = &mut self.search else {
             return;

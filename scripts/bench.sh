@@ -1,15 +1,18 @@
 #!/usr/bin/env sh
-# Startup and idle memory of the release build: `scripts/bench.sh [runs]` (default 5).
-# Prints each run and the medians; goals are < 300 ms to the first frame and < 150 MB idle
-# with 3 tabs.
+# Usage: scripts/bench.sh [runs]. The first run is discarded: the antivirus scans a fresh binary.
 set -eu
 cd "$(dirname "$0")/.."
 runs=${1:-5}
 bin=target/release/argus
 [ -x "$bin.exe" ] && bin="$bin.exe"
 cargo build --release --quiet
+run() {
+    RUST_LOG=warn timeout 60 "$bin" --bench | grep '^BENCH' || echo "BENCH status=hung first_frame_ms=0 idle_rss_mb=0 tabs=0"
+}
+run > /dev/null
 out=$(i=0; while [ "$i" -lt "$runs" ]; do
-    RUST_LOG=warn "$bin" --bench | grep '^BENCH'
+    sleep 1
+    run
     i=$((i + 1))
 done)
 echo "$out"
@@ -25,5 +28,5 @@ echo "$out" | awk '
             m = n % 2 ? a[(n + 1) / 2] : (a[n / 2] + a[n / 2 + 1]) / 2
             printf "median %s=%.1f (min %.1f, max %.1f)\n", key, m, a[1], a[n]
         }
-        if (bad) printf "%d run(s) did not reach idle\n", bad
+        if (bad) { printf "%d run(s) did not finish cleanly\n", bad; exit 1 }
     }'

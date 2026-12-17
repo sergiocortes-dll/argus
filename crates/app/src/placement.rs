@@ -1,5 +1,3 @@
-//! The window's position, size and maximized state, kept across runs in `~/.argus/state.toml`.
-
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -7,15 +5,13 @@ use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowAttributes};
 
-/// Room the title bar needs on some monitor to be grabbed.
 const GRAB: (i32, i32) = (100, 10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Placement {
-    /// Outer top-left corner, in physical pixels.
     pub x: i32,
     pub y: i32,
-    /// Logical pixels, so the size survives a monitor with another scale.
+    // Logical, so it survives a monitor with another scale.
     pub width: f64,
     pub height: f64,
     pub maximized: bool,
@@ -55,7 +51,6 @@ pub(crate) fn save(path: &Path, placement: Placement) {
     }
 }
 
-/// The position is dropped when no connected monitor shows the title bar any more.
 pub(crate) fn apply(
     attrs: WindowAttributes,
     placement: Placement,
@@ -86,7 +81,6 @@ fn on_screen(monitors: &[[i32; 4]], x: i32, y: i32) -> bool {
         .any(|[mx, my, w, h]| x >= *mx && x < mx + w && y >= *my && y < my + h)
 }
 
-/// The current placement; while maximized or minimized the restored geometry of `last` is kept.
 pub(crate) fn current(window: &Window, last: Option<Placement>) -> Option<Placement> {
     if window.is_minimized().unwrap_or(false) {
         return last;

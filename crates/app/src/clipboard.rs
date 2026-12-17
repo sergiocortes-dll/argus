@@ -1,5 +1,3 @@
-//! Copy and paste between the terminal and the OS clipboard.
-
 use terminal_infra::{Mods, encode_paste};
 
 use crate::App;
@@ -10,9 +8,6 @@ pub(crate) enum ClipboardAction {
     Paste,
 }
 
-/// Plain Ctrl+C copies only while something is selected (otherwise it stays an interrupt);
-/// plain Ctrl+V pastes on Windows unless the shell handles it. The configurable copy and
-/// paste keys live in the keymap.
 pub(crate) fn plain_ctrl(
     base: &str,
     mods: Mods,
@@ -82,7 +77,6 @@ impl App {
         self.pacer.mark_dirty();
     }
 
-    /// Created on first use so it does not cost startup time.
     fn clipboard(&mut self) -> Option<&mut arboard::Clipboard> {
         if self.clipboard.is_none() {
             match arboard::Clipboard::new() {

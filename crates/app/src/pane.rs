@@ -1,5 +1,3 @@
-//! One shell: its emulator, its pty and what was last drawn from it.
-
 use std::path::Path;
 
 use terminal_infra::{Emulator, Palette, Pty, PtyGrid, Screen, ShellCommand};
@@ -14,7 +12,6 @@ pub(crate) struct Pane {
     pub screen: Screen,
     title: Option<String>,
     shell_name: String,
-    /// Plain Ctrl+V goes to the shell, which pastes itself (PowerShell).
     pub shell_pastes: bool,
 }
 
@@ -66,7 +63,6 @@ impl Pane {
         }
     }
 
-    /// Returns whether the title changed.
     pub(crate) fn feed(&mut self, bytes: &[u8]) -> bool {
         self.emulator.feed(bytes);
         let replies = self.emulator.take_replies();

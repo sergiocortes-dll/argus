@@ -25,7 +25,6 @@ pub struct Pty {
 }
 
 impl Pty {
-    /// `on_event` runs on background threads: one reading output, one waiting for exit.
     pub fn spawn<F>(command: ShellCommand, grid: PtyGrid, on_event: F) -> Result<Self>
     where
         F: Fn(PtyEvent) + Send + Sync + Clone + 'static,

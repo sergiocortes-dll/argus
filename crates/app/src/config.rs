@@ -1,6 +1,3 @@
-//! `~/.argus/config.toml`: font, theme, shell, keybindings and GPU options.
-//! Every field is optional; a missing file means the defaults.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -13,7 +10,6 @@ use terminal_infra::{Palette, PaletteSlot, ShellCommand};
 
 use crate::shortcuts::Keymap;
 
-/// The config resolved into what the app uses.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Settings {
     pub font: FontConfig,
@@ -56,7 +52,6 @@ struct ThemeSection {
     selection: Option<Hex>,
     search_match: Option<Hex>,
     search_focus: Option<Hex>,
-    /// The 16 ANSI colors: black, red, green, yellow, blue, magenta, cyan, white, then bright.
     ansi: Option<Vec<Hex>>,
 }
 
@@ -170,7 +165,6 @@ impl File {
     }
 }
 
-/// `~/.argus/config.toml`.
 pub(crate) fn dir() -> Option<PathBuf> {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
     Some(Path::new(&home).join(".argus"))
@@ -193,8 +187,6 @@ fn parse(text: &str) -> Result<Settings, String> {
     file.resolve()
 }
 
-/// Calls `on_change` after the file is written, removed or replaced. Editors write in
-/// bursts, so events are coalesced. Watching stops when the watcher is dropped.
 pub(crate) fn watch(
     path: &Path,
     on_change: impl Fn() + Send + 'static,

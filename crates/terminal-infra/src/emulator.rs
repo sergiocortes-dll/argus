@@ -21,7 +21,6 @@ pub struct ScreenCell {
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
-    /// Second half of a double-width character; nothing to draw.
     pub spacer: bool,
 }
 
@@ -31,9 +30,7 @@ pub struct Screen {
     pub rows: usize,
     pub background: [u8; 3],
     pub foreground: [u8; 3],
-    /// Row-major, `cols * rows` cells.
     pub cells: Vec<ScreenCell>,
-    /// (row, col) of the cursor when it is in view, drawn or not.
     pub cursor: Option<(usize, usize)>,
 }
 
@@ -44,7 +41,6 @@ pub enum SelectionKind {
     Line,
 }
 
-/// A viewport cell under the pointer; `right_half` tells which side of the cell was hit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GridPos {
     pub col: usize,
@@ -52,14 +48,12 @@ pub struct GridPos {
     pub right_half: bool,
 }
 
-/// `current` is 1-based in reading order; 0 when nothing matches.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SearchStatus {
     pub current: usize,
     pub total: usize,
 }
 
-/// A link on screen: an OSC 8 hyperlink or a URL found in the text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link {
     pub uri: String,
@@ -73,10 +67,8 @@ impl Link {
     }
 }
 
-/// Schemes a link may use; anything else is not treated as a link.
 pub const LINK_SCHEMES: [&str; 4] = ["https://", "http://", "file://", "mailto:"];
 const URL_PATTERN: &str = r#"(?:https?://|file://|mailto:)[^\s<>"'`{}|\\\^\x00-\x1f\x7f]+"#;
-/// Longest OSC 8 link followed across cells.
 const MAX_LINK_CELLS: usize = 4096;
 
 struct Search {
@@ -129,7 +121,6 @@ pub struct Emulator {
     listener: Listener,
     palette: Palette,
     search: Option<Search>,
-    /// Matches on screen, refilled each frame.
     visible_matches: Vec<Match>,
     url_regex: Option<RegexSearch>,
     hovered_link: Option<Link>,
@@ -162,7 +153,6 @@ impl Emulator {
         self.parser.advance(&mut self.term, bytes);
     }
 
-    /// Bytes the terminal must send back to the program (e.g. cursor position reports).
     pub fn take_replies(&mut self) -> Vec<u8> {
         self.listener
             .0
@@ -205,14 +195,12 @@ impl Emulator {
         }
     }
 
-    /// The program is on the alternate screen and wants the wheel as arrow keys.
     pub fn wheel_as_arrows(&self) -> bool {
         self.term
             .mode()
             .contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL)
     }
 
-    /// Positive `lines` moves into history.
     pub fn scroll(&mut self, lines: i32) {
         self.term.scroll_display(Scroll::Delta(lines));
     }
@@ -259,8 +247,6 @@ impl Emulator {
         self.term.selection_to_string().filter(|s| !s.is_empty())
     }
 
-    /// Literal, case-insensitive unless `query` has uppercase. Focuses the match nearest
-    /// the bottom of the view; an empty query clears the search.
     pub fn search(&mut self, query: &str) -> SearchStatus {
         self.search = None;
         if query.is_empty() {
@@ -277,7 +263,6 @@ impl Emulator {
         self.focus_match(Point::new(bottom, self.term.last_column()), Direction::Left)
     }
 
-    /// Moves to the previous match (`older`, upwards) or the next one, wrapping around.
     pub fn search_step(&mut self, older: bool) -> SearchStatus {
         let Some(focused) = self.search.as_ref().and_then(|s| s.focused.clone()) else {
             return self.search_status();
@@ -336,7 +321,7 @@ impl Emulator {
         };
         let offset = self.term.grid().display_offset() as i32;
         let rows = self.term.screen_lines() as i32;
-        // A few lines above the view catch matches that wrap into it.
+        // Catches matches that wrap into the view.
         let top = Line((-offset - 2).max(self.term.topmost_line().0));
         let start = Point::new(top, Column(0));
         let end = Point::new(Line(rows - 1 - offset), self.term.last_column());
@@ -349,7 +334,6 @@ impl Emulator {
         ));
     }
 
-    /// The link under `pos`, if it uses one of [`LINK_SCHEMES`].
     pub fn link_at(&mut self, pos: GridPos) -> Option<Link> {
         let (point, _) = self.grid_point(pos);
         if let Some(link) = self.term.grid()[point].hyperlink() {
@@ -399,7 +383,6 @@ impl Emulator {
         }
     }
 
-    /// Underlines `link` until it is replaced or cleared; returns whether that changed anything.
     pub fn set_hovered_link(&mut self, link: Option<Link>) -> bool {
         if self.hovered_link == link {
             return false;
@@ -426,8 +409,6 @@ impl Emulator {
         screen
     }
 
-    /// Like [`Self::screen`] but reuses `screen`'s allocation.
-    /// `show_cursor` is false for panes without focus.
     pub fn screen_into(&mut self, screen: &mut Screen, show_cursor: bool) {
         self.collect_visible_matches();
         let focused = self.search.as_ref().and_then(|s| s.focused.clone());
@@ -523,7 +504,6 @@ impl Emulator {
     }
 }
 
-/// The query is matched literally.
 fn escape(query: &str) -> String {
     let mut out = String::with_capacity(query.len() * 2);
     for c in query.chars() {
@@ -543,7 +523,6 @@ pub fn allowed(uri: &str) -> bool {
         && !uri.chars().any(char::is_control)
 }
 
-/// Drops sentence punctuation and unbalanced closing brackets from a URL's end.
 fn trim_url(url: &str) -> &str {
     let mut url = url;
     loop {

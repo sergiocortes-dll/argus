@@ -12,6 +12,7 @@ anyhow.workspace = true
 diag.workspace = true
 glyphon.workspace = true
 sys-locale.workspace = true
+pollster.workspace = true
 
 [lints]
 workspace = true

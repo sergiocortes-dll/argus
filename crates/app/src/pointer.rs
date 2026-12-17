@@ -1,6 +1,3 @@
-//! Mouse: tab bar clicks, pane focus, local scrollback and selection, or reports to the
-//! program when it tracks the mouse. Holding Shift always selects locally.
-
 use std::time::{Duration, Instant};
 
 use render::CellSize;
@@ -20,13 +17,11 @@ const WHEEL_LINES: f32 = 3.0;
 #[derive(Default)]
 pub(crate) struct Pointer {
     position: PhysicalPosition<f64>,
-    /// Button held while reporting to a pane's program, for drag reports.
     held: Option<(PaneId, MouseButton)>,
     drag: Option<Drag>,
     last_cell: Option<(PaneId, usize, usize)>,
     clicks: Clicks,
     wheel_pixels: f64,
-    /// The press only focused a pane, so its release is not the program's either.
     swallow_release: bool,
 }
 
@@ -41,7 +36,6 @@ impl Pointer {
         self.last_cell = None;
     }
 
-    /// Pane that owns the pointer while a button is held.
     fn captured(&self) -> Option<PaneId> {
         self.held
             .map(|(pane, _)| pane)
@@ -49,12 +43,10 @@ impl Pointer {
     }
 }
 
-/// Left button held for a local selection.
 struct Drag {
     pane: PaneId,
     origin: CellHit,
-    /// A single click selects nothing until the pointer leaves the pressed cell, so a click
-    /// to focus the window cannot leave a one-cell selection that turns Ctrl+C into copy.
+    // A focusing click must not leave a one-cell selection that turns Ctrl+C into copy.
     started: bool,
 }
 
@@ -62,7 +54,6 @@ struct Drag {
 pub(crate) struct CellHit {
     pub col: usize,
     pub row: usize,
-    /// The pointer is on the right half of the cell.
     pub right_half: bool,
 }
 
@@ -73,7 +64,6 @@ struct Clicks {
 }
 
 impl Clicks {
-    /// Single, double and triple clicks on the same cell select a range, a word and a line.
     fn register(&mut self, now: Instant, col: usize, row: usize) -> SelectionKind {
         let repeat = self.last.is_some_and(|(at, c, r)| {
             now.duration_since(at) <= MULTI_CLICK && (c, r) == (col, row)
@@ -281,7 +271,6 @@ impl App {
         )
     }
 
-    /// A button is held for a selection or for the program.
     pub(crate) fn pointer_busy(&self) -> bool {
         self.pointer.captured().is_some()
     }
@@ -313,7 +302,6 @@ impl App {
             .position(|&(start, end)| (start..end).contains(&col))
     }
 
-    /// Cell of `pane` under the pointer, clamped to its grid.
     fn hit(&self, pane: PaneId) -> Option<CellHit> {
         let (_, area) = self.view.panes.iter().find(|(id, _)| *id == pane)?;
         let cell = self.renderer.as_ref()?.cell_size();

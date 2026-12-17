@@ -1,6 +1,3 @@
-//! Keys that act on tabs, panes and the clipboard instead of reaching the shell.
-//! Defaults are Ctrl+Shift+letter, or Cmd+letter on macOS; `[keybindings]` overrides them.
-
 use std::collections::BTreeMap;
 
 use terminal_infra::{Key, Mods, NamedKey};
@@ -21,7 +18,6 @@ pub(crate) enum Action {
     Search,
 }
 
-/// Config names; `select_tab` is bound to a modifier plus `digit` (1..9).
 const ACTIONS: &[(&str, Action)] = &[
     ("new_tab", Action::NewTab),
     ("close_pane", Action::ClosePane),
@@ -77,7 +73,6 @@ const DEFAULTS: &[(&str, &str)] = &[
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Trigger {
-    /// Lowercase.
     Char(String),
     Named(NamedKey),
     Digit,
@@ -110,7 +105,6 @@ impl Default for Keymap {
 }
 
 impl Keymap {
-    /// Each entry replaces every default binding of its action; `"none"` leaves it unbound.
     pub(crate) fn with_overrides(
         overrides: &BTreeMap<String, Vec<String>>,
     ) -> Result<Self, String> {
@@ -160,7 +154,6 @@ fn action_named(name: &str) -> Option<Action> {
     ACTIONS.iter().find(|(n, _)| *n == name).map(|(_, a)| *a)
 }
 
-/// `ctrl+shift+t`, `alt+left`, `cmd+digit`: modifiers then one key, case-insensitive.
 fn parse(spec: &str) -> Result<Binding, String> {
     let spec = spec.trim().to_lowercase();
     let mut parts: Vec<&str> = spec.split('+').map(str::trim).collect();

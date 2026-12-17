@@ -1,7 +1,4 @@
-//! Clipboard text to the bytes a terminal sends on paste.
-
-/// Control characters other than tab and newlines are dropped, so pasted text cannot carry
-/// escape sequences (including a fake end of bracketed paste). Newlines become CR, as typed.
+// Control characters are dropped so a paste cannot inject escape sequences.
 pub fn encode_paste(text: &str, bracketed: bool) -> Vec<u8> {
     let mut clean = String::with_capacity(text.len() + 12);
     if bracketed {

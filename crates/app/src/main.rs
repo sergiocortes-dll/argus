@@ -40,17 +40,14 @@ enum AppEvent {
     ConfigChanged,
 }
 
-/// Geometry of the active tab, recomputed on every layout change.
 #[derive(Default)]
 struct View {
     bar: Option<Area>,
-    /// Column ranges of the tabs in the bar, for clicks.
     tab_spans: Vec<(usize, usize)>,
     panes: Vec<(PaneId, Area)>,
     gaps: Vec<(Axis, Area)>,
 }
 
-/// What a frame draws; the last presented one is kept to skip identical frames.
 #[derive(Default, PartialEq)]
 struct FrameData {
     cells: Vec<GridCell>,
@@ -71,21 +68,19 @@ struct App {
     proxy: EventLoopProxy<AppEvent>,
     window: Option<Arc<Window>>,
     renderer: Option<Renderer>,
+    preload: Option<render::Preload>,
     scale: f32,
     workspace: workspace::Workspace<Pane>,
     view: View,
     presented: FrameData,
     next: FrameData,
-    /// Present the next frame even if nothing changed (resize, lost frame).
     force: bool,
     pacer: FramePacer,
     stats: Stats,
     mods: Mods,
-    /// Cmd on macOS, Windows key elsewhere.
     logo: bool,
     pointer: Pointer,
     clipboard: Option<arboard::Clipboard>,
-    /// Keys pressed while focused, to drop auto-repeat of keys pressed in another window.
     held_keys: HashSet<PhysicalKey>,
     quit: bool,
     settings: Settings,
@@ -93,10 +88,9 @@ struct App {
     hovered_link: Option<(PaneId, terminal_infra::Link)>,
     bench: Option<bench::Bench>,
     preedit: Option<ime::Preedit>,
-    /// Last cursor area given to the IME, in physical pixels.
     ime_area: Option<[u32; 4]>,
     placement: Option<placement::Placement>,
-    /// Read after the event batch: Windows reports a move before the maximized state.
+    // Read after the event batch: Windows reports a move before the maximized state.
     placement_stale: bool,
     placement_path: Option<PathBuf>,
     config_path: Option<PathBuf>,
@@ -127,6 +121,7 @@ impl App {
             proxy,
             window: None,
             renderer: None,
+            preload: None,
             scale: 1.0,
             workspace: workspace::Workspace::new(),
             view: View::default(),
@@ -259,8 +254,6 @@ impl App {
         }
     }
 
-    /// A new shell starts at the size of the focused pane (or the whole window for the
-    /// first one); `relayout` fixes it right after.
     fn spawn_pane(&mut self) -> Option<(PaneId, Pane)> {
         let size = match self
             .workspace
@@ -322,7 +315,6 @@ impl App {
         Some(Metrics::new(renderer.cell_size(), self.scale))
     }
 
-    /// Recomputes every tab's pane areas and resizes their grids.
     fn relayout(&mut self) {
         let (Some(renderer), Some(m)) = (&self.renderer, self.metrics()) else {
             return;
@@ -355,7 +347,6 @@ impl App {
         self.redraw_now();
     }
 
-    /// A broken file is reported and the running config kept.
     fn reload_config(&mut self) {
         let Some(path) = &self.config_path else {
             return;
@@ -466,7 +457,6 @@ impl App {
         Ok(())
     }
 
-    /// Panes first, then the tab bar; dividers are quads below the cells.
     fn build_frame(&mut self, m: Metrics) {
         self.sync_search();
         let next = &mut self.next;
@@ -558,7 +548,6 @@ impl App {
         }
     }
 
-    /// Geometry changes redraw right away instead of waiting for the pacer.
     fn redraw_now(&mut self) {
         self.force = true;
         self.request_redraw();
@@ -599,6 +588,9 @@ impl ApplicationHandler<AppEvent> for App {
             size.height,
             self.scale,
             self.settings.font.clone(),
+            self.preload
+                .take()
+                .unwrap_or_else(|| render::Preload::start(self.settings.font.family.clone())),
         );
         match pollster::block_on(init) {
             Ok(renderer) => self.renderer = Some(renderer),
@@ -617,14 +609,22 @@ impl ApplicationHandler<AppEvent> for App {
         diag::checkpoint("shell spawned");
         self.relayout();
         self.update_title();
+        // The first paint request arrives ~75 ms late.
+        if let Err(e) = self.draw() {
+            log::error!("render: {e:#}");
+            event_loop.exit();
+        }
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if std::mem::take(&mut self.placement_stale) {
             self.track_placement();
         }
-        if self.quit {
+        self.bench_tick();
+        if self.quit || event_loop.exiting() {
             event_loop.exit();
+            // Windows only notices the exit on the next message.
+            event_loop.set_control_flow(ControlFlow::Poll);
             return;
         }
         match self.pacer.poll(Instant::now()) {
@@ -635,7 +635,7 @@ impl ApplicationHandler<AppEvent> for App {
             }
             Pace::WaitUntil(due) => event_loop.set_control_flow(ControlFlow::WaitUntil(due)),
         }
-        self.bench_tick(event_loop);
+        self.bench_wait(event_loop);
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
@@ -676,7 +676,6 @@ impl ApplicationHandler<AppEvent> for App {
                 self.logo = state.super_key();
                 self.refresh_link_hover();
             }
-            // Synthetic presses are keys already held when the window gained focus.
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic,
@@ -769,10 +768,7 @@ fn to_grid_cell(c: &ScreenCell) -> GridCell {
     }
 }
 
-/// On hybrid laptops, implicit layers (OBS, overlays) and the discrete GPU's driver each wake
-/// that GPU (~1 s). Implicit layers are always skipped; `ARGUS_VULKAN_DRIVERS` or
-/// `gpu.vulkan_drivers` (e.g. `*amd*`) restricts drivers for Argus only. `VK_*` values the
-/// user already set win.
+// Keeps the discrete GPU of hybrid laptops asleep.
 #[allow(unsafe_code)]
 fn configure_vulkan_loader(drivers: Option<&str>) {
     let mut vars = vec![("VK_LOADER_LAYERS_DISABLE", "~implicit~".into())];
@@ -782,18 +778,17 @@ fn configure_vulkan_loader(drivers: Option<&str>) {
     }
     for (name, value) in vars {
         if std::env::var_os(name).is_none() {
-            // SAFETY: called in `main` before any other thread exists.
+            // SAFETY: no other thread exists yet.
             unsafe { std::env::set_var(name, value) };
         }
     }
 }
 
-/// A parent started with CREATE_NEW_PROCESS_GROUP leaves Ctrl+C ignored, and the shell
-/// would inherit that; restore it so Ctrl+C interrupts programs in the terminal.
+// A parent with CREATE_NEW_PROCESS_GROUP leaves Ctrl+C ignored for the shell.
 #[cfg(windows)]
 #[allow(unsafe_code)]
 fn enable_ctrl_c() {
-    // SAFETY: a null handler with FALSE only clears the process's ignore-Ctrl+C flag.
+    // SAFETY: only clears the ignore-Ctrl+C flag.
     if unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(None, 0) } == 0 {
         log::debug!("enable ctrl+c: {}", std::io::Error::last_os_error());
     }
@@ -813,6 +808,7 @@ fn main() -> Result<()> {
         None => Settings::default(),
     };
     configure_vulkan_loader(settings.vulkan_drivers.as_deref());
+    let preload = render::Preload::start(settings.font.family.clone());
     diag::checkpoint("config");
     #[cfg(windows)]
     enable_ctrl_c();
@@ -825,6 +821,7 @@ fn main() -> Result<()> {
         config_path,
         placement::path(),
     );
+    app.preload = Some(preload);
     if std::env::args().any(|a| a == "--bench") {
         app.bench = Some(bench::Bench::new());
     }

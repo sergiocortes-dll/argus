@@ -2,13 +2,15 @@ mod fonts;
 mod rects;
 mod text;
 
+use std::thread::JoinHandle;
+
 use anyhow::{Context, Result};
+use glyphon::FontSystem;
 
 use rects::{Rect, RectRenderer};
 use text::TextGrid;
 pub use text::{CellSize, FontConfig};
 
-/// One terminal cell, colors in sRGB.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GridCell {
     pub ch: char,
@@ -17,11 +19,9 @@ pub struct GridCell {
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
-    /// Second half of a double-width character; nothing to draw.
     pub spacer: bool,
 }
 
-/// Where a grid of cells is drawn, its top-left corner in physical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GridPlacement {
     pub x: f32,
@@ -30,7 +30,6 @@ pub struct GridPlacement {
     pub rows: usize,
 }
 
-/// Solid rectangle in physical pixels, color in sRGB.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Quad {
     pub x: f32,
@@ -43,11 +42,91 @@ pub struct Quad {
 #[derive(Debug, Clone, Copy)]
 pub struct Frame<'a> {
     pub background: [u8; 3],
-    /// Row-major cells of every grid, back to back in the order of `grids`.
     pub cells: &'a [GridCell],
     pub grids: &'a [GridPlacement],
-    /// Drawn below the cells.
     pub quads: &'a [Quad],
+}
+
+struct Gpu {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+}
+
+pub struct Preload {
+    fonts: JoinHandle<(FontSystem, bool)>,
+    gpu: Option<JoinHandle<Option<Gpu>>>,
+}
+
+impl Preload {
+    pub fn start(font_family: Option<String>) -> Self {
+        let fonts = std::thread::spawn(move || {
+            let fonts = fonts::font_system(font_family.as_deref());
+            diag::checkpoint("font system");
+            fonts
+        });
+        // Linux backends may need the window's display connection.
+        let gpu = cfg!(any(windows, target_os = "macos"))
+            .then(|| std::thread::spawn(|| pollster::block_on(headless_gpu())));
+        Self { fonts, gpu }
+    }
+
+    fn finish(self) -> ((FontSystem, bool), Option<Gpu>) {
+        let gpu = self.gpu.and_then(|h| h.join().ok().flatten());
+        let fonts = self
+            .fonts
+            .join()
+            .unwrap_or_else(|_| fonts::font_system(None));
+        (fonts, gpu)
+    }
+}
+
+async fn headless_gpu() -> Option<Gpu> {
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+    desc.backends = wgpu::Backends::from_env().unwrap_or(native_backend());
+    let instance = wgpu::Instance::new(desc);
+    diag::checkpoint("instance");
+    let adapter = instance
+        .request_adapter(&adapter_options(None))
+        .await
+        .map_err(|e| log::warn!("preload adapter: {e}"))
+        .ok()?;
+    diag::checkpoint("adapter");
+    let (device, queue) = request_device(&adapter)
+        .await
+        .map_err(|e| log::warn!("preload device: {e:#}"))
+        .ok()?;
+    diag::checkpoint("device");
+    Some(Gpu {
+        instance,
+        adapter,
+        device,
+        queue,
+    })
+}
+
+fn adapter_options<'a>(
+    surface: Option<&'a wgpu::Surface<'a>>,
+) -> wgpu::RequestAdapterOptions<'a, 'a> {
+    wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::LowPower,
+        compatible_surface: surface,
+        force_fallback_adapter: false,
+        apply_limit_buckets: false,
+    }
+}
+
+async fn request_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue)> {
+    adapter
+        .request_device(&wgpu::DeviceDescriptor {
+            label: Some("argus"),
+            required_limits: wgpu::Limits::downlevel_webgl2_defaults()
+                .using_resolution(adapter.limits()),
+            ..Default::default()
+        })
+        .await
+        .context("request device")
 }
 
 pub struct Renderer {
@@ -67,31 +146,39 @@ impl Renderer {
         height: u32,
         scale: f32,
         font: FontConfig,
+        preload: Preload,
     ) -> Result<Self>
     where
         W: wgpu::wgt::WgpuHasDisplayHandle + Clone + Into<wgpu::SurfaceTarget<'static>>,
     {
-        let preferred = wgpu::Backends::from_env().unwrap_or(native_backend());
-        let (surface, adapter) = match init_gpu(window.clone(), preferred).await {
-            Ok(gpu) => gpu,
-            Err(e) => {
-                log::warn!("{preferred:?} unavailable ({e:#}), trying every backend");
-                init_gpu(window, wgpu::Backends::all()).await?
+        let (fonts, gpu) = preload.finish();
+        let preloaded = gpu.and_then(|gpu| {
+            let surface = gpu.instance.create_surface(window.clone()).ok()?;
+            if gpu.adapter.is_surface_supported(&surface) {
+                Some((surface, gpu.adapter, gpu.device, gpu.queue))
+            } else {
+                log::warn!("preloaded adapter cannot present to the window");
+                None
+            }
+        });
+        let (surface, adapter, device, queue) = match preloaded {
+            Some(gpu) => gpu,
+            None => {
+                let preferred = wgpu::Backends::from_env().unwrap_or(native_backend());
+                let (surface, adapter) = match init_gpu(window.clone(), preferred).await {
+                    Ok(gpu) => gpu,
+                    Err(e) => {
+                        log::warn!("{preferred:?} unavailable ({e:#}), trying every backend");
+                        init_gpu(window, wgpu::Backends::all()).await?
+                    }
+                };
+                let (device, queue) = request_device(&adapter).await?;
+                diag::checkpoint("device");
+                (surface, adapter, device, queue)
             }
         };
         log::info!("adapter: {:?}", adapter.get_info());
-        diag::checkpoint("adapter");
-
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                label: Some("argus"),
-                required_limits: wgpu::Limits::downlevel_webgl2_defaults()
-                    .using_resolution(adapter.limits()),
-                ..Default::default()
-            })
-            .await
-            .context("request device")?;
-        diag::checkpoint("device");
+        diag::checkpoint("surface");
 
         let caps = surface.get_capabilities(&adapter);
         let format = caps
@@ -113,7 +200,7 @@ impl Renderer {
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
         surface.configure(&device, &config);
-        let text = TextGrid::new(&device, &queue, format, font, scale);
+        let text = TextGrid::new(&device, &queue, format, font, scale, fonts);
         diag::checkpoint("text grid");
         let rects = RectRenderer::new(&device, format);
         diag::checkpoint("pipelines");
@@ -150,12 +237,10 @@ impl Renderer {
         self.text.set_scale(scale);
     }
 
-    /// Returns whether the font changed, and with it the cell size.
     pub fn set_font(&mut self, font: FontConfig) -> bool {
         self.text.set_font(font)
     }
 
-    /// Returns whether a frame reached the screen; `false` means it should be retried.
     pub fn render(&mut self, frame: Frame<'_>) -> Result<bool> {
         let (width, height) = (self.config.width, self.config.height);
         build_rects(&frame, self.text.cell(), &mut self.rect_scratch);
@@ -226,7 +311,7 @@ impl Renderer {
     }
 }
 
-/// Initializing every backend also loads drivers that are never used (e.g. OpenGL on Windows).
+// Initializing every backend loads unused drivers (e.g. OpenGL on Windows).
 fn native_backend() -> wgpu::Backends {
     if cfg!(target_os = "macos") {
         wgpu::Backends::METAL
@@ -250,18 +335,12 @@ where
     let surface = instance.create_surface(window).context("create surface")?;
     diag::checkpoint("surface");
     let adapter = instance
-        .request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-            apply_limit_buckets: false,
-        })
+        .request_adapter(&adapter_options(Some(&surface)))
         .await
         .context("request adapter")?;
     Ok((surface, adapter))
 }
 
-/// Quads, then cell backgrounds that differ from the default (merged per row) and underlines.
 fn build_rects(frame: &Frame<'_>, cell: CellSize, out: &mut Vec<Rect>) {
     out.clear();
     out.extend(frame.quads.iter().map(|q| Rect {

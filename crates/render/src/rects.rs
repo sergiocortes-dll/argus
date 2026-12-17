@@ -29,7 +29,6 @@ fn fs(input: VertexOut) -> @location(0) vec4<f32> {
 }
 ";
 
-/// Rectangle in physical pixels; color in linear RGBA.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Rect {

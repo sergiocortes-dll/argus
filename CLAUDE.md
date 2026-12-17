@@ -7,7 +7,8 @@ Claude is the only maintainer of this repo. Sergio is the user: he says what he 
 ## Status
 
 - Phases 0 and 1 are done (F1-1 … F1-8). Next: Phase 2, teams (F2-1 `teams-domain`).
-- Latest bench (2026-12-17, 5 runs, AMD iGPU laptop, Windows 11): first frame median 313 ms (280–1189), idle RSS with 3 tabs median 108 MB (103–116). Goal: < 300 ms, < 150 MB. Startup is at the edge; GPU device creation and font loading dominate.
+- Latest bench (2026-12-17, AMD iGPU laptop, Windows 11): first frame 150–175 ms on a quiet machine (was 313 ms before the GPU/font preload and the immediate first draw); idle RSS with 3 tabs 110 MB. Goal: < 300 ms, < 150 MB.
+- Startup is noisy on this laptop: between quiet runs, 30–60 % of runs take 280 ms–1.1 s, with every phase slowed at once (event loop, window, Vulkan instance), so it is the machine, not one step. Compare minimums and the share of fast runs, not just medians. Window creation (~55 ms) and the Vulkan instance/device (~90 ms, overlapped on a thread) are the floor; both load DLLs under the OS loader lock.
 - Known gaps: search results go stale when output arrives while searching; the search bar can hide matches on the pane's top row; Ctrl+C does not interrupt while the search bar is open; the IME composition is not drawn inside the search bar; mouse reporting with vim has not been tried by Sergio.
 
 ## Every step
@@ -21,7 +22,7 @@ Claude is the only maintainer of this repo. Sergio is the user: he says what he 
 ## Rules
 
 - Never add `Co-Authored-By` or any AI attribution to commits. Never force push.
-- Code comments: only when needed, one short line. Rationale goes here or in `PLAN.md`.
+- No code comments (doc comments included) unless strictly necessary: an OS/driver workaround, a security decision or a `SAFETY:` note, in one short line. Rationale goes here or in `PLAN.md`.
 - Never commit debug code that logs keystrokes or clipboard contents (it would log passwords).
 - `unsafe` is denied workspace-wide; allow it per function with a `// SAFETY:` line (see `enable_ctrl_c`, `links::open_default`).
 - User data lives in `~/.argus/` (`config.toml`, `state.toml`). `config.example.toml` must equal the defaults (a test checks it).
