@@ -2517,6 +2517,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "teams-application"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "teams-domain",
+]
+
+[[package]]
 name = "teams-domain"
 version = "0.1.0"
 
@@ -2526,6 +2534,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "serde",
+ "teams-application",
  "teams-domain",
  "toml",
  "toml_edit",
