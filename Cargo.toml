@@ -5,7 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.94.1"
 license = "MIT"
 
 [workspace.dependencies]
@@ -39,6 +39,10 @@ notify = "8"
 unicode-width = "0.2"
 png = "0.17"
 serde_json = "1"
+llm = { path = "crates/llm" }
+llm-infra = { path = "crates/llm-infra" }
+anthropic = { version = "0.2", default-features = false, features = ["log", "native-tls", "rt-tokio"] }
+tokio = { version = "1", features = ["rt", "macros", "time"] }
 ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }
 keyring = { version = "3.6", features = ["windows-native", "apple-native", "linux-native"] }
 

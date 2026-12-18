@@ -347,10 +347,10 @@ impl App {
                 return;
             };
             script.next += 1;
-            if let Err(e) = self.run_step(step) {
-                if let Some(script) = &mut self.script {
-                    script.failure = Some(format!("line {line}: {e:#}"));
-                }
+            if let Err(e) = self.run_step(step)
+                && let Some(script) = &mut self.script
+            {
+                script.failure = Some(format!("line {line}: {e:#}"));
             }
         }
     }

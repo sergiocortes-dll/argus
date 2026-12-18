@@ -332,7 +332,7 @@ impl Renderer {
         );
         let mut rgba = Vec::with_capacity((width * height * 4) as usize);
         for row in data.chunks(stride as usize) {
-            for px in row[..(width * 4) as usize].chunks_exact(4) {
+            for px in row[..(width * 4) as usize].as_chunks::<4>().0 {
                 let [r, g, b] = if bgra {
                     [px[2], px[1], px[0]]
                 } else {
