@@ -18,13 +18,15 @@ Claude is the only maintainer of this repo. Sergio is the user: he says what he 
 2. `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: all clean.
 3. `scripts/bench.sh` (builds release, runs `argus --bench` 5 times, prints medians). Compare with the numbers in Status; investigate any regression before going on.
 4. `scripts/ui.sh` runs every UI script in a hidden window. For a change in interactive behavior (keys, mouse, IME, visuals), add or extend a script in `tests/ui/` (commands in `tests/ui/README.md`) and look at its `shot` PNGs in `target/ui/<script>/`. Ask Sergio only for what a script cannot reach: the OS IME candidate window, real keyboard layouts, the system clipboard, a browser actually opening, window placement and DPI changes. He runs `! /c/dev/argus/target/release/argus.exe`; do not launch the interactive binary yourself.
-5. Commit (`type(scope): summary`, conventional commits) and push to `origin main`. Update Status above in the same commit when it changes.
+5. After a phase or a fix Sergio is waiting for, run `scripts/install.sh`: it copies the release exe to `%LOCALAPPDATA%\Argus\argus.exe`, which the desktop shortcut opens (builds never touch the running copy). If Argus is open the copy fails; tell Sergio to close it.
+6. Commit (`type(scope): summary`, conventional commits) and push to `origin main`. Update Status above in the same commit when it changes.
 
 ## Rules
 
 - Never add `Co-Authored-By` or any AI attribution to commits. Never force push.
 - No code comments (doc comments included) unless strictly necessary: an OS/driver workaround, a security decision or a `SAFETY:` note, in one short line. Rationale goes here or in `PLAN.md`.
 - Never commit debug code that logs keystrokes or clipboard contents (it would log passwords).
+- The binary uses the Windows GUI subsystem (no console window); with any argument it attaches to the caller's console so CLI, bench and script output still show.
 - `unsafe` is denied workspace-wide; allow it per function with a `// SAFETY:` line (see `enable_ctrl_c`, `links::open_default`).
 - User data lives in `~/.argus/` (`config.toml`, `state.toml`). `config.example.toml` must equal the defaults (a test checks it).
 - Links only open `https`, `http`, `mailto`; `file://` is only revealed in the file manager, never executed.

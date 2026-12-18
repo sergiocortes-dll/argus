@@ -1,3 +1,5 @@
+#![windows_subsystem = "windows"]
+
 mod bench;
 mod clipboard;
 mod config;
@@ -880,7 +882,20 @@ fn enable_ctrl_c() {
     }
 }
 
+// A windows-subsystem app has no console; borrow the caller's for CLI output.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn attach_console() {
+    use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+    // SAFETY: plain Win32 call without pointers.
+    unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+}
+
 fn main() -> Result<()> {
+    #[cfg(windows)]
+    if std::env::args_os().len() > 1 {
+        attach_console();
+    }
     let args = Args::parse()?;
     if let Some(team_args) = &args.team {
         let home = config::dir().ok_or_else(|| anyhow::anyhow!("no home folder"))?;
