@@ -70,7 +70,7 @@ impl Tool for Fake {
         }
     }
 
-    fn class(&self) -> Class {
+    fn class(&self, _input: &Value) -> Class {
         self.class
     }
 

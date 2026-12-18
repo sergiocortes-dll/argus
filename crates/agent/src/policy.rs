@@ -1,6 +1,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {
     Read,
+    ReadOutside,
     Write,
     Execute,
 }
@@ -31,6 +32,7 @@ impl Policy {
         }
         match class {
             Class::Read => Decision::Allow,
+            Class::ReadOutside => Decision::Ask,
             _ if self.read_only => Decision::Deny("the team is read-only for the agent".into()),
             Class::Write => Decision::Ask,
             Class::Execute if self.allows_command(&normalized) => Decision::Allow,
@@ -73,6 +75,7 @@ mod tests {
     fn reads_are_allowed_and_writes_ask() {
         assert_eq!(policy().decide(Class::Read, "src/main.rs"), Decision::Allow);
         assert_eq!(policy().decide(Class::Write, "src/main.rs"), Decision::Ask);
+        assert_eq!(policy().decide(Class::ReadOutside, "C:/x"), Decision::Ask);
     }
 
     #[test]
@@ -125,6 +128,7 @@ mod tests {
             ..policy()
         };
         assert_eq!(policy.decide(Class::Read, "a"), Decision::Allow);
+        assert_eq!(policy.decide(Class::ReadOutside, "a"), Decision::Ask);
         assert!(matches!(
             policy.decide(Class::Write, "a"),
             Decision::Deny(_)

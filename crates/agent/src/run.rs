@@ -13,7 +13,7 @@ pub const MAX_OUTPUT: usize = 30_000;
 
 pub trait Tool: Send + Sync {
     fn spec(&self) -> ToolSpec;
-    fn class(&self) -> Class;
+    fn class(&self, input: &Value) -> Class;
     fn subject(&self, input: &Value) -> String;
     fn preview(&self, _input: &Value) -> Option<String> {
         None
@@ -198,7 +198,7 @@ impl Agent {
             ));
         }
         let subject = tool.subject(&call.input);
-        let decision = match self.policy.decide(tool.class(), &subject) {
+        let decision = match self.policy.decide(tool.class(&call.input), &subject) {
             Decision::Ask => {
                 let request = Approval {
                     tool: call.name.clone(),
