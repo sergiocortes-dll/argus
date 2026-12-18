@@ -175,7 +175,10 @@ impl App {
         let Some((_, link)) = &self.hovered_link else {
             return false;
         };
-        open(&link.uri);
+        match &mut self.script {
+            Some(script) => script.opened.push(link.uri.clone()),
+            None => open(&link.uri),
+        }
         true
     }
 }

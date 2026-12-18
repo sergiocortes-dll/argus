@@ -1,0 +1,7 @@
+wait-for PS C:\
+preedit にほん
+expect にほん
+shot preedit
+commit 日本
+wait-for 日本
+expect-not にほん

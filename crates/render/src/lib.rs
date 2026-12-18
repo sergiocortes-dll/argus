@@ -39,6 +39,12 @@ pub struct Quad {
     pub color: [u8; 3],
 }
 
+pub struct Capture {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Frame<'a> {
     pub background: [u8; 3],
@@ -242,19 +248,7 @@ impl Renderer {
     }
 
     pub fn render(&mut self, frame: Frame<'_>) -> Result<bool> {
-        let (width, height) = (self.config.width, self.config.height);
-        build_rects(&frame, self.text.cell(), &mut self.rect_scratch);
-        self.rects
-            .prepare(&self.device, &self.queue, width, height, &self.rect_scratch);
-        self.text.prepare(
-            &self.device,
-            &self.queue,
-            width,
-            height,
-            frame.cells,
-            frame.grids,
-        )?;
-
+        self.prepare(&frame)?;
         let texture = self.surface.get_current_texture();
         if !matches!(texture, wgpu::CurrentSurfaceTexture::Success(_)) {
             log::debug!("surface texture: {texture:?}");
@@ -274,8 +268,109 @@ impl Renderer {
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
+        let encoder = self.encode(&view, frame.background)?;
+        self.queue.submit([encoder.finish()]);
+        self.queue.present(output);
+        self.text.trim();
+        if suboptimal {
+            self.surface.configure(&self.device, &self.config);
+        }
+        Ok(true)
+    }
 
-        let [r, g, b, a] = linear(frame.background);
+    pub fn capture(&mut self, frame: Frame<'_>) -> Result<Capture> {
+        let (width, height) = self.size();
+        self.prepare(&frame)?;
+        let size = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("capture"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.config.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self.encode(&view, frame.background)?;
+        let stride = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("capture"),
+            size: u64::from(stride * height),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(stride),
+                    rows_per_image: None,
+                },
+            },
+            size,
+        );
+        self.queue.submit([encoder.finish()]);
+        self.text.trim();
+        buffer.map_async(wgpu::MapMode::Read, .., |_| {});
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| anyhow::anyhow!("capture: {e}"))?;
+        let data = buffer
+            .get_mapped_range(..)
+            .map_err(|e| anyhow::anyhow!("capture: {e:?}"))?;
+        let bgra = matches!(
+            self.config.format,
+            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+        );
+        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+        for row in data.chunks(stride as usize) {
+            for px in row[..(width * 4) as usize].chunks_exact(4) {
+                let [r, g, b] = if bgra {
+                    [px[2], px[1], px[0]]
+                } else {
+                    [px[0], px[1], px[2]]
+                };
+                rgba.extend_from_slice(&[r, g, b, 255]);
+            }
+        }
+        drop(data);
+        buffer.unmap();
+        Ok(Capture {
+            width,
+            height,
+            rgba,
+        })
+    }
+
+    fn prepare(&mut self, frame: &Frame<'_>) -> Result<()> {
+        let (width, height) = (self.config.width, self.config.height);
+        build_rects(frame, self.text.cell(), &mut self.rect_scratch);
+        self.rects
+            .prepare(&self.device, &self.queue, width, height, &self.rect_scratch);
+        self.text.prepare(
+            &self.device,
+            &self.queue,
+            width,
+            height,
+            frame.cells,
+            frame.grids,
+        )
+    }
+
+    fn encode(
+        &mut self,
+        view: &wgpu::TextureView,
+        background: [u8; 3],
+    ) -> Result<wgpu::CommandEncoder> {
+        let [r, g, b, a] = linear(background);
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
@@ -283,7 +378,7 @@ impl Renderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("grid"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
+                    view,
                     resolve_target: None,
                     depth_slice: None,
                     ops: wgpu::Operations {
@@ -301,13 +396,7 @@ impl Renderer {
             self.rects.render(&mut pass);
             self.text.render(&mut pass)?;
         }
-        self.queue.submit([encoder.finish()]);
-        self.queue.present(output);
-        self.text.trim();
-        if suboptimal {
-            self.surface.configure(&self.device, &self.config);
-        }
-        Ok(true)
+        Ok(encoder)
     }
 }
 

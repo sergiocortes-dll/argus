@@ -1,0 +1,12 @@
+wait-for PS C:\
+type echo ("https://exa" + "mple.com/x")
+key enter
+wait-for https://example.com/x
+cell 3 1
+click
+hold ctrl
+cell 4 1
+shot hover
+click
+hold none
+expect-opened https://example.com/x

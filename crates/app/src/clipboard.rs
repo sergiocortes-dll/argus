@@ -25,6 +25,53 @@ pub(crate) fn plain_ctrl(
     }
 }
 
+pub(crate) enum Clipboard {
+    Closed,
+    System(arboard::Clipboard),
+    Memory(String),
+}
+
+impl Clipboard {
+    fn system(&mut self) -> Option<&mut arboard::Clipboard> {
+        if matches!(self, Self::Closed) {
+            match arboard::Clipboard::new() {
+                Ok(clipboard) => *self = Self::System(clipboard),
+                Err(e) => {
+                    log::warn!("open clipboard: {e}");
+                    return None;
+                }
+            }
+        }
+        match self {
+            Self::System(clipboard) => Some(clipboard),
+            _ => None,
+        }
+    }
+
+    fn set(&mut self, text: String) {
+        if let Self::Memory(memory) = self {
+            *memory = text;
+        } else if let Some(clipboard) = self.system()
+            && let Err(e) = clipboard.set_text(text)
+        {
+            log::warn!("copy to clipboard: {e}");
+        }
+    }
+
+    pub(crate) fn get(&mut self) -> Option<String> {
+        if let Self::Memory(memory) = self {
+            return Some(memory.clone());
+        }
+        match self.system()?.get_text() {
+            Ok(text) => Some(text),
+            Err(e) => {
+                log::debug!("paste from clipboard: {e}");
+                None
+            }
+        }
+    }
+}
+
 impl App {
     pub(crate) fn clipboard_action(&mut self, action: ClipboardAction) {
         match action {
@@ -43,21 +90,12 @@ impl App {
         pane.emulator.clear_selection();
         self.pacer.mark_dirty();
         log::debug!("copy {} chars", text.chars().count());
-        if let Some(clipboard) = self.clipboard()
-            && let Err(e) = clipboard.set_text(text)
-        {
-            log::warn!("copy to clipboard: {e}");
-        }
+        self.clipboard.set(text);
     }
 
     fn paste(&mut self) {
-        let text = match self.clipboard().map(arboard::Clipboard::get_text) {
-            Some(Ok(text)) if !text.is_empty() => text,
-            Some(Err(e)) => {
-                log::debug!("paste from clipboard: {e}");
-                return;
-            }
-            _ => return,
+        let Some(text) = self.clipboard.get().filter(|t| !t.is_empty()) else {
+            return;
         };
         if self.search.is_some() {
             self.search_type(text.lines().next().unwrap_or_default());
@@ -75,19 +113,6 @@ impl App {
         pane.emulator.clear_selection();
         pane.write(&encode_paste(&text, bracketed));
         self.pacer.mark_dirty();
-    }
-
-    fn clipboard(&mut self) -> Option<&mut arboard::Clipboard> {
-        if self.clipboard.is_none() {
-            match arboard::Clipboard::new() {
-                Ok(clipboard) => self.clipboard = Some(clipboard),
-                Err(e) => {
-                    log::warn!("open clipboard: {e}");
-                    return None;
-                }
-            }
-        }
-        self.clipboard.as_mut()
     }
 }
 

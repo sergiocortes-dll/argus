@@ -7,7 +7,8 @@ Claude is the only maintainer of this repo. Sergio is the user: he says what he 
 ## Status
 
 - Phases 0 and 1 are done (F1-1 … F1-8). Next: Phase 2, teams (F2-1 `teams-domain`).
-- Latest bench (2026-12-17, AMD iGPU laptop, Windows 11): first frame 150–175 ms on a quiet machine (was 313 ms before the GPU/font preload and the immediate first draw); idle RSS with 3 tabs 110 MB. Goal: < 300 ms, < 150 MB.
+- Latest bench (2026-12-18, AMD iGPU laptop, Windows 11): first frame median 134 ms (min 131) on a quiet machine (313 ms before the GPU/font preload and the immediate first draw); idle RSS with 3 tabs 108 MB. Goal: < 300 ms, < 150 MB.
+- UI scripts (`tests/ui/*.argus`) cover tabs, splits, mouse selection and copy, paste, search, IME and links; all pass.
 - Startup is noisy on this laptop: between quiet runs, 30–60 % of runs take 280 ms–1.1 s, with every phase slowed at once (event loop, window, Vulkan instance), so it is the machine, not one step. Compare minimums and the share of fast runs, not just medians. Window creation (~55 ms) and the Vulkan instance/device (~90 ms, overlapped on a thread) are the floor; both load DLLs under the OS loader lock.
 - Known gaps: search results go stale when output arrives while searching; the search bar can hide matches on the pane's top row; Ctrl+C does not interrupt while the search bar is open; the IME composition is not drawn inside the search bar; mouse reporting with vim has not been tried by Sergio.
 
@@ -16,7 +17,7 @@ Claude is the only maintainer of this repo. Sergio is the user: he says what he 
 1. Implement in small, focused changes; keep the crate boundaries below.
 2. `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: all clean.
 3. `scripts/bench.sh` (builds release, runs `argus --bench` 5 times, prints medians). Compare with the numbers in Status; investigate any regression before going on.
-4. If the step changes interactive behavior that the bench cannot see (keys, mouse, IME, visuals), ask Sergio to try it by running `! /c/dev/argus/target/release/argus.exe` and list exactly what to check. Do not launch the interactive binary yourself.
+4. `scripts/ui.sh` runs every UI script in a hidden window. For a change in interactive behavior (keys, mouse, IME, visuals), add or extend a script in `tests/ui/` (commands in `tests/ui/README.md`) and look at its `shot` PNGs in `target/ui/<script>/`. Ask Sergio only for what a script cannot reach: the OS IME candidate window, real keyboard layouts, the system clipboard, a browser actually opening, window placement and DPI changes. He runs `! /c/dev/argus/target/release/argus.exe`; do not launch the interactive binary yourself.
 5. Commit (`type(scope): summary`, conventional commits) and push to `origin main`. Update Status above in the same commit when it changes.
 
 ## Rules
@@ -27,10 +28,11 @@ Claude is the only maintainer of this repo. Sergio is the user: he says what he 
 - `unsafe` is denied workspace-wide; allow it per function with a `// SAFETY:` line (see `enable_ctrl_c`, `links::open_default`).
 - User data lives in `~/.argus/` (`config.toml`, `state.toml`). `config.example.toml` must equal the defaults (a test checks it).
 - Links only open `https`, `http`, `mailto`; `file://` is only revealed in the file manager, never executed.
+- UI scripts must never send plain Ctrl+V: PowerShell then pastes the real system clipboard into the shell. Use `clipboard <text>` and `key ctrl+shift+v`. Script mode ignores `~/.argus` and uses an in-memory clipboard; links are recorded, not opened.
 
 ## Layout
 
-- `crates/app` — the binary (`argus`): winit event loop, workspace (tabs/splits), input, config, search, IME, links, window placement, bench mode.
+- `crates/app` — the binary (`argus`): winit event loop, workspace (tabs/splits), input, config, search, IME, links, window placement, bench mode (`--bench`), script mode (`--script <file> [--out <dir>]`).
 - `crates/render` — wgpu renderer: glyphon text grid, quads, fonts.
 - `crates/terminal-infra` — PTY (portable-pty), VT emulation (alacritty_terminal), key/mouse encoding, palette.
 - `crates/diag` — startup/memory checkpoints (`diag` log target) used by logs and the bench.

@@ -23,6 +23,7 @@ serde.workspace = true
 toml.workspace = true
 notify.workspace = true
 unicode-width.workspace = true
+png.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

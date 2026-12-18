@@ -8,6 +8,7 @@ mod links;
 mod pane;
 mod placement;
 mod pointer;
+mod script;
 mod search;
 mod shortcuts;
 mod view;
@@ -31,7 +32,7 @@ use view::Metrics;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::keyboard::{Key as WinitKey, NamedKey as WinitNamedKey, PhysicalKey};
+use winit::keyboard::{Key as WinitKey, NamedKey as WinitNamedKey, PhysicalKey, SmolStr};
 use winit::window::{Window, WindowId};
 
 #[derive(Debug)]
@@ -80,13 +81,14 @@ struct App {
     mods: Mods,
     logo: bool,
     pointer: Pointer,
-    clipboard: Option<arboard::Clipboard>,
+    clipboard: clipboard::Clipboard,
     held_keys: HashSet<PhysicalKey>,
     quit: bool,
     settings: Settings,
     search: Option<search::SearchBar>,
     hovered_link: Option<(PaneId, terminal_infra::Link)>,
     bench: Option<bench::Bench>,
+    script: Option<script::Script>,
     preedit: Option<ime::Preedit>,
     ime_area: Option<[u32; 4]>,
     placement: Option<placement::Placement>,
@@ -95,6 +97,26 @@ struct App {
     placement_path: Option<PathBuf>,
     config_path: Option<PathBuf>,
     _config_watcher: Option<notify::RecommendedWatcher>,
+}
+
+pub(crate) struct KeyInput {
+    pressed: bool,
+    repeat: bool,
+    physical: PhysicalKey,
+    logical: WinitKey,
+    text: Option<SmolStr>,
+}
+
+impl From<&KeyEvent> for KeyInput {
+    fn from(event: &KeyEvent) -> Self {
+        Self {
+            pressed: event.state == ElementState::Pressed,
+            repeat: event.repeat,
+            physical: event.physical_key,
+            logical: event.logical_key.clone(),
+            text: event.text.clone(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -133,13 +155,14 @@ impl App {
             mods: Mods::default(),
             logo: false,
             pointer: Pointer::default(),
-            clipboard: None,
+            clipboard: clipboard::Clipboard::Closed,
             held_keys: HashSet::new(),
             quit: false,
             settings,
             search: None,
             hovered_link: None,
             bench: None,
+            script: None,
             preedit: None,
             ime_area: None,
             placement: placement_path.as_deref().and_then(placement::load),
@@ -150,19 +173,19 @@ impl App {
         }
     }
 
-    fn on_key(&mut self, event: &KeyEvent) {
-        if event.state == ElementState::Released {
-            self.held_keys.remove(&event.physical_key);
+    fn on_key(&mut self, event: &KeyInput) {
+        if !event.pressed {
+            self.held_keys.remove(&event.physical);
             return;
         }
         if self.preedit.is_some() {
             return;
         }
-        if event.repeat && !self.held_keys.contains(&event.physical_key) {
+        if event.repeat && !self.held_keys.contains(&event.physical) {
             return;
         }
-        self.held_keys.insert(event.physical_key);
-        let key = match &event.logical_key {
+        self.held_keys.insert(event.physical);
+        let key = match &event.logical {
             WinitKey::Named(named) => match map_named(*named) {
                 Some(named) => Key::Named(named),
                 None => return,
@@ -215,6 +238,12 @@ impl App {
             self.pacer.mark_dirty();
         }
         pane.write(&bytes);
+    }
+
+    fn set_mods(&mut self, mods: Mods, logo: bool) {
+        self.mods = mods;
+        self.logo = logo;
+        self.refresh_link_hover();
     }
 
     fn perform(&mut self, action: Action) {
@@ -536,6 +565,14 @@ impl App {
         self.set_ime_area(ime_area);
     }
 
+    fn on_resized(&mut self, size: winit::dpi::PhysicalSize<u32>) {
+        if let Some(renderer) = &mut self.renderer {
+            renderer.resize(size.width, size.height);
+        }
+        self.placement_stale = true;
+        self.relayout();
+    }
+
     fn track_placement(&mut self) {
         if let Some(window) = &self.window {
             self.placement = placement::current(window, self.placement);
@@ -560,7 +597,9 @@ impl ApplicationHandler<AppEvent> for App {
             return;
         }
         let mut attrs = Window::default_attributes().with_title("Argus");
-        if let Some(saved) = self.placement {
+        if self.script.is_some() {
+            attrs = attrs.with_inner_size(script::SIZE).with_visible(false);
+        } else if let Some(saved) = self.placement {
             attrs = placement::apply(attrs, saved, event_loop);
         }
         let window = match event_loop.create_window(attrs) {
@@ -621,6 +660,7 @@ impl ApplicationHandler<AppEvent> for App {
             self.track_placement();
         }
         self.bench_tick();
+        self.script_tick();
         if self.quit || event_loop.exiting() {
             event_loop.exit();
             // Windows only notices the exit on the next message.
@@ -636,6 +676,7 @@ impl ApplicationHandler<AppEvent> for App {
             Pace::WaitUntil(due) => event_loop.set_control_flow(ControlFlow::WaitUntil(due)),
         }
         self.bench_wait(event_loop);
+        self.script_wait(event_loop);
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
@@ -646,6 +687,7 @@ impl ApplicationHandler<AppEvent> for App {
         } = self.stats;
         log::info!("frames presented {presented}, skipped {skipped}, pty outputs {outputs}");
         if self.bench.is_none()
+            && self.script.is_none()
             && let (Some(path), Some(placement)) = (&self.placement_path, self.placement)
         {
             placement::save(path, placement);
@@ -668,19 +710,18 @@ impl ApplicationHandler<AppEvent> for App {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::ModifiersChanged(modifiers) => {
                 let state = modifiers.state();
-                self.mods = Mods {
+                let mods = Mods {
                     shift: state.shift_key(),
                     ctrl: state.control_key(),
                     alt: state.alt_key(),
                 };
-                self.logo = state.super_key();
-                self.refresh_link_hover();
+                self.set_mods(mods, state.super_key());
             }
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic,
                 ..
-            } if !is_synthetic => self.on_key(&event),
+            } if !is_synthetic => self.on_key(&KeyInput::from(&event)),
             WindowEvent::Focused(false) => {
                 self.held_keys.clear();
                 self.preedit = None;
@@ -688,13 +729,7 @@ impl ApplicationHandler<AppEvent> for App {
             WindowEvent::CursorMoved { position, .. } => self.on_cursor_moved(position),
             WindowEvent::MouseInput { state, button, .. } => self.on_mouse_button(state, button),
             WindowEvent::MouseWheel { delta, .. } => self.on_wheel(delta),
-            WindowEvent::Resized(size) => {
-                if let Some(renderer) = &mut self.renderer {
-                    renderer.resize(size.width, size.height);
-                }
-                self.placement_stale = true;
-                self.relayout();
-            }
+            WindowEvent::Resized(size) => self.on_resized(size),
             WindowEvent::Moved(_) => self.placement_stale = true,
             WindowEvent::Ime(ime) => self.on_ime(ime),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
@@ -798,7 +833,12 @@ fn main() -> Result<()> {
     diag::start();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     diag::checkpoint("process start");
-    let config_path = config::path();
+    let args = Args::parse()?;
+    let config_path = if args.script.is_some() {
+        None
+    } else {
+        config::path()
+    };
     let settings = match config_path.as_deref().map(config::load) {
         Some(Ok(settings)) => settings,
         Some(Err(e)) => {
@@ -815,16 +855,56 @@ fn main() -> Result<()> {
     let event_loop = EventLoop::<AppEvent>::with_user_event().build()?;
     diag::checkpoint("event loop");
     event_loop.set_control_flow(ControlFlow::Wait);
+    let placement_path = if args.script.is_some() {
+        None
+    } else {
+        placement::path()
+    };
     let mut app = App::new(
         event_loop.create_proxy(),
         settings,
         config_path,
-        placement::path(),
+        placement_path,
     );
     app.preload = Some(preload);
-    if std::env::args().any(|a| a == "--bench") {
+    if args.bench {
         app.bench = Some(bench::Bench::new());
     }
+    if let Some(path) = &args.script {
+        let out = args.out.clone().unwrap_or_else(|| {
+            let name = path.file_stem().unwrap_or_default();
+            PathBuf::from("target").join("ui").join(name)
+        });
+        app.script = Some(script::Script::load(path, out)?);
+        app.clipboard = clipboard::Clipboard::Memory(String::new());
+    }
     event_loop.run_app(&mut app)?;
+    if let Some(script) = &app.script {
+        script.result()?;
+        println!("SCRIPT ok");
+    }
     Ok(())
+}
+
+#[derive(Default)]
+struct Args {
+    bench: bool,
+    script: Option<PathBuf>,
+    out: Option<PathBuf>,
+}
+
+impl Args {
+    fn parse() -> Result<Self> {
+        let mut args = Self::default();
+        let mut it = std::env::args_os().skip(1);
+        while let Some(arg) = it.next() {
+            match arg.to_str() {
+                Some("--bench") => args.bench = true,
+                Some("--script") => args.script = it.next().map(PathBuf::from),
+                Some("--out") => args.out = it.next().map(PathBuf::from),
+                _ => anyhow::bail!("unknown argument {}", arg.to_string_lossy()),
+            }
+        }
+        Ok(args)
+    }
 }

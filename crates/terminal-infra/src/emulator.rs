@@ -691,6 +691,13 @@ mod tests {
     }
 
     #[test]
+    fn search_counts_matches_on_consecutive_lines() {
+        let mut emu = Emulator::new(150, 40);
+        emu.feed(b"PS> echo x\r\nneedle\r\nneedle\r\nPS> ");
+        assert_eq!(emu.search("needle"), status(2, 2));
+    }
+
+    #[test]
     fn search_reaches_into_history() {
         let mut emu = Emulator::new(10, 2);
         emu.feed(b"needle\r\n1\r\n2\r\n3\r\n4");

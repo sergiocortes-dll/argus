@@ -1,0 +1,17 @@
+wait-for PS C:\
+key ctrl+shift+t
+wait-for 2 C:\
+wait-for PS C:\
+type echo ("tab-" + 2)
+key enter
+wait-for tab-2
+key ctrl+1
+wait 100
+expect-not tab-2
+key ctrl+tab
+wait 100
+expect tab-2
+key ctrl+shift+w
+wait 300
+expect-not tab-2
+expect-not C:\WINDOWS

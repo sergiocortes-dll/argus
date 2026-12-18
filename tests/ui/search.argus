@@ -1,0 +1,16 @@
+wait-for PS C:\
+type echo ("nee" + "dle"); echo ("nee" + "dle"); echo ("do" + "ne")
+key enter
+wait-for done
+key ctrl+shift+f
+type needle
+expect 2/2
+key enter
+expect 1/2
+key shift+enter
+expect 2/2
+type x
+expect 0/0
+shot no-match
+key escape
+expect-not needlex

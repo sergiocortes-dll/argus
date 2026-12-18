@@ -1,0 +1,6 @@
+# PowerShell reads Ctrl+V from the system clipboard itself: use Ctrl+Shift+V.
+wait-for PS C:\
+clipboard echo ("pas" + "ted")
+key ctrl+shift+v
+key enter
+wait-for pasted

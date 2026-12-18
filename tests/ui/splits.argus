@@ -1,0 +1,20 @@
+wait-for PS C:\
+type echo ("left-" + 1)
+key enter
+wait-for left-1
+key ctrl+shift+d
+wait 2000
+key alt+left
+expect-focused left-1
+key alt+right
+type echo ("right-" + 2)
+key enter
+wait-for right-2
+expect-focused right-2
+key alt+left
+expect-focused left-1
+shot split
+resize 900 500
+wait 300
+expect-focused left-1
+shot resized

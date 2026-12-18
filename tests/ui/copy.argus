@@ -1,0 +1,15 @@
+wait-for PS C:\
+type echo ("copy" + "me" + " tail")
+key enter
+wait-for copyme tail
+cell 0 1
+press
+cell 6 1
+release
+key ctrl+c
+expect-clipboard copyme
+cell 2 1
+click
+click
+key ctrl+shift+c
+expect-clipboard copyme
