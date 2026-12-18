@@ -1,0 +1,6 @@
+__argus_dir="$ZDOTDIR"
+__argus_user="${ARGUS_USER_ZDOTDIR:-$HOME}"
+ZDOTDIR="$__argus_user"
+[ -r "$ZDOTDIR/.zshenv" ] && . "$ZDOTDIR/.zshenv"
+__argus_user="$ZDOTDIR"
+ZDOTDIR="$__argus_dir"

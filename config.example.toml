@@ -29,6 +29,9 @@ ansi = [
 # on Windows; $SHELL elsewhere.
 # program = "pwsh.exe"
 # args = ["-NoLogo"]
+# Command blocks for pwsh, powershell, bash, zsh and fish: Argus loads a small
+# script when the shell starts. Turn off if it clashes with your prompt.
+# integration = true
 
 [keybindings]
 # Modifiers: ctrl, shift, alt, cmd (Windows key outside macOS). Keys: a letter

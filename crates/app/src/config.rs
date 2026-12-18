@@ -15,6 +15,7 @@ pub(crate) struct Settings {
     pub font: FontConfig,
     pub palette: Palette,
     pub shell: ShellCommand,
+    pub shell_integration: bool,
     pub keymap: Keymap,
     pub vulkan_drivers: Option<String>,
 }
@@ -60,6 +61,7 @@ struct ThemeSection {
 struct ShellSection {
     program: Option<String>,
     args: Option<Vec<String>>,
+    integration: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -159,6 +161,7 @@ impl File {
             font,
             palette,
             shell,
+            shell_integration: self.shell.integration.unwrap_or(true),
             keymap,
             vulkan_drivers: self.gpu.vulkan_drivers.filter(|d| !d.trim().is_empty()),
         })

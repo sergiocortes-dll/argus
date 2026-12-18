@@ -102,6 +102,7 @@ struct App {
     teams: Option<teams::Teams>,
     team_env: Option<teams::Env>,
     next_job: u64,
+    integration_installed: bool,
     panel: Option<panel::Panel>,
     ime_area: Option<[u32; 4]>,
     placement: Option<placement::Placement>,
@@ -180,6 +181,7 @@ impl App {
             teams: None,
             team_env: None,
             next_job: 0,
+            integration_installed: false,
             panel: None,
             ime_area: None,
             placement: placement_path.as_deref().and_then(placement::load),
@@ -328,11 +330,28 @@ impl App {
         };
         let id = self.workspace.reserve_id();
         let mut shell = self.settings.shell.clone();
+        if self.settings.shell_integration
+            && let Some(dir) = self.integration_dir()
+        {
+            shell = shell.with_integration(&dir);
+        }
         if let Some(cwd) = cwd {
             shell = shell.cwd(cwd);
         }
         let pane = Pane::spawn(id, size, &shell, &self.settings.palette, self.proxy.clone());
         pane.is_running().then_some((id, pane))
+    }
+
+    fn integration_dir(&mut self) -> Option<PathBuf> {
+        let dir = self.team_env.as_ref()?.home.join("shell");
+        if !self.integration_installed {
+            if let Err(e) = terminal_infra::install_integration(&dir) {
+                log::error!("shell integration: {e}");
+                return None;
+            }
+            self.integration_installed = true;
+        }
+        Some(dir)
     }
 
     fn window_grid(&self) -> (usize, usize) {

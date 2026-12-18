@@ -16,4 +16,4 @@ pub use mouse::{MouseAction, MouseButton, MouseModes, encode_mouse};
 pub use palette::{Palette, PaletteSlot};
 pub use paste::encode_paste;
 pub use pty::{Pty, PtyEvent, PtyGrid};
-pub use shell::ShellCommand;
+pub use shell::{ShellCommand, install_integration};
