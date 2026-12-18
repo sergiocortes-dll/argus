@@ -1734,10 +1734,10 @@ name = "llm-infra"
 version = "0.1.0"
 dependencies = [
  "anthropic",
- "anyhow",
  "llm",
  "serde_json",
  "tokio",
+ "ureq",
 ]
 
 [[package]]

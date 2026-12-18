@@ -1,85 +1,11 @@
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
-use std::sync::{Arc, Mutex};
-use std::thread;
+mod support;
+
 use std::time::Duration;
 
 use llm::{Cancel, Input, LlmError, LlmProvider, Stop, StreamEvent, ToolResult, ToolSpec};
 use llm_infra::{Anthropic, AnthropicConfig};
 use serde_json::{Value, json};
-
-enum Reply {
-    Sse(Vec<Value>),
-    Status(u16, Value),
-    Hang(Vec<Value>),
-}
-
-struct Seen {
-    headers: String,
-    body: Value,
-}
-
-fn serve(replies: Vec<Reply>) -> (String, Arc<Mutex<Vec<Seen>>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let log = seen.clone();
-    thread::spawn(move || {
-        for reply in replies {
-            let Ok((stream, _)) = listener.accept() else {
-                return;
-            };
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut headers = String::new();
-            let mut length = 0;
-            loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                if line == "\r\n" || line.is_empty() {
-                    break;
-                }
-                let lower = line.to_ascii_lowercase();
-                if let Some(value) = lower.strip_prefix("content-length:") {
-                    length = value.trim().parse().unwrap();
-                }
-                headers.push_str(&lower);
-            }
-            let mut body = vec![0; length];
-            reader.read_exact(&mut body).unwrap();
-            log.lock().unwrap().push(Seen {
-                headers,
-                body: serde_json::from_slice(&body).unwrap(),
-            });
-            let mut stream = stream;
-            match reply {
-                Reply::Sse(events) => {
-                    write!(stream, "{}", sse_head()).unwrap();
-                    stream.write_all(sse(&events).as_bytes()).unwrap();
-                }
-                Reply::Status(code, body) => {
-                    let body = body.to_string();
-                    write!(
-                        stream,
-                        "HTTP/1.1 {code} Error\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                        body.len()
-                    )
-                    .unwrap();
-                }
-                Reply::Hang(events) => {
-                    write!(stream, "{}", sse_head()).unwrap();
-                    stream.write_all(sse(&events).as_bytes()).unwrap();
-                    stream.flush().unwrap();
-                    thread::sleep(Duration::from_secs(5));
-                }
-            }
-        }
-    });
-    (url, seen)
-}
-
-fn sse_head() -> &'static str {
-    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n"
-}
+use support::{Reply, serve};
 
 fn sse(events: &[Value]) -> String {
     events
@@ -91,6 +17,10 @@ fn sse(events: &[Value]) -> String {
             )
         })
         .collect()
+}
+
+fn sse_reply(events: Vec<Value>) -> Reply {
+    Reply::Stream(sse(&events))
 }
 
 fn start(input: u64) -> Value {
@@ -132,7 +62,7 @@ fn text_reply(text: &str) -> Reply {
         stop_block(0),
     ];
     events.extend(end("end_turn", json!({})));
-    Reply::Sse(events)
+    sse_reply(events)
 }
 
 fn provider(url: &str) -> Anthropic {
@@ -182,7 +112,7 @@ fn a_tool_turn_streams_and_echoes_history_unchanged() {
         stop_block(2),
     ];
     first.extend(end("tool_use", json!({})));
-    let (url, seen) = serve(vec![Reply::Sse(first), text_reply("It says hi.")]);
+    let (url, seen) = serve(vec![sse_reply(first), text_reply("It says hi.")]);
     let anthropic = provider(&url);
     let mut chat = anthropic.start("Be brief.", &[read_file_tool()]);
 
@@ -258,7 +188,7 @@ fn a_refusal_reports_its_explanation_and_is_not_kept() {
         "refusal",
         json!({"stop_details": {"type": "refusal", "category": "cyber", "explanation": "Declined."}}),
     ));
-    let (url, seen) = serve(vec![Reply::Sse(refused), text_reply("ok")]);
+    let (url, seen) = serve(vec![sse_reply(refused), text_reply("ok")]);
     let anthropic = provider(&url);
     let mut chat = anthropic.start("", &[]);
     let reply = chat
@@ -292,7 +222,7 @@ fn max_tokens_runs_no_tool_call() {
         ),
     ];
     cut.extend(end("max_tokens", json!({})));
-    let (url, _) = serve(vec![Reply::Sse(cut)]);
+    let (url, _) = serve(vec![sse_reply(cut)]);
     let anthropic = provider(&url);
     let mut chat = anthropic.start("", &[read_file_tool()]);
     let reply = chat
@@ -326,7 +256,7 @@ fn a_fallback_keeps_only_the_blocks_after_it() {
         stop_block(2),
     ];
     fell_back.extend(end("end_turn", json!({})));
-    let (url, seen) = serve(vec![Reply::Sse(fell_back), text_reply("ok")]);
+    let (url, seen) = serve(vec![sse_reply(fell_back), text_reply("ok")]);
     let anthropic = provider(&url);
     let mut chat = anthropic.start("", &[]);
     let reply = chat
@@ -358,11 +288,11 @@ fn a_rejected_key_is_an_auth_error() {
 
 #[test]
 fn cancel_stops_a_stream_that_hangs() {
-    let (url, _) = serve(vec![Reply::Hang(vec![
+    let (url, _) = serve(vec![Reply::Hang(sse(&[
         start(3),
         block(0, json!({"type": "text", "text": ""})),
         delta(0, json!({"type": "text_delta", "text": "partial"})),
-    ])]);
+    ]))]);
     let anthropic = provider(&url);
     let mut chat = anthropic.start("", &[]);
     let cancel = Cancel::default();
