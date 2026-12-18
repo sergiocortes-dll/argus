@@ -1,3 +1,4 @@
+mod blocks;
 mod emulator;
 mod keys;
 mod mouse;
@@ -6,6 +7,7 @@ mod paste;
 mod pty;
 mod shell;
 
+pub use blocks::{Block, BlockPart, BlockSpan};
 pub use emulator::{
     Emulator, GridPos, LINK_SCHEMES, Link, Screen, ScreenCell, SearchStatus, SelectionKind, allowed,
 };

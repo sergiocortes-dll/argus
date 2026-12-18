@@ -9,6 +9,7 @@ use alacritty_terminal::term::search::{Match, RegexIter, RegexSearch};
 use alacritty_terminal::term::{Config, Term, TermMode, viewport_to_point};
 use alacritty_terminal::vte::ansi::{CursorShape, Processor, Rgb};
 
+use crate::blocks::{Block, BlockPart, BlockSpan, Blocks, Scanner};
 use crate::keys::InputModes;
 use crate::mouse::MouseModes;
 use crate::palette::{Palette, dim};
@@ -124,17 +125,27 @@ pub struct Emulator {
     visible_matches: Vec<Match>,
     url_regex: Option<RegexSearch>,
     hovered_link: Option<Link>,
+    scanner: Scanner,
+    blocks: Blocks,
 }
 
 impl Emulator {
     pub fn new(cols: usize, rows: usize) -> Self {
+        Self::with_history(cols, rows, Config::default().scrolling_history)
+    }
+
+    fn with_history(cols: usize, rows: usize, history: usize) -> Self {
         let listener = Listener::default();
         let size = Size {
             cols: cols.max(1),
             rows: rows.max(1),
         };
+        let config = Config {
+            scrolling_history: history,
+            ..Config::default()
+        };
         Self {
-            term: Term::new(Config::default(), &size, listener.clone()),
+            term: Term::new(config, &size, listener.clone()),
             parser: Processor::new(),
             listener,
             palette: Palette::default(),
@@ -142,6 +153,8 @@ impl Emulator {
             visible_matches: Vec::new(),
             url_regex: None,
             hovered_link: None,
+            scanner: Scanner::default(),
+            blocks: Blocks::default(),
         }
     }
 
@@ -150,7 +163,45 @@ impl Emulator {
     }
 
     pub fn feed(&mut self, bytes: &[u8]) {
-        self.parser.advance(&mut self.term, bytes);
+        let mut start = 0;
+        for (end, mark) in self.scanner.scan(bytes) {
+            self.advance(&bytes[start..end]);
+            self.blocks.mark(mark, &mut self.term);
+            start = end;
+        }
+        self.advance(&bytes[start..]);
+    }
+
+    fn advance(&mut self, bytes: &[u8]) {
+        if !bytes.is_empty() {
+            self.parser.advance(&mut self.term, bytes);
+            self.blocks.track(&mut self.term);
+        }
+    }
+
+    pub fn blocks(&self) -> impl Iterator<Item = &Block> {
+        self.blocks.all()
+    }
+
+    pub fn block_spans(&self) -> Vec<BlockSpan> {
+        self.blocks.spans(&self.term)
+    }
+
+    pub fn block_text(&self, id: u64, part: BlockPart) -> Option<String> {
+        self.blocks.text(&self.term, id, part)
+    }
+
+    pub fn cwd(&self) -> Option<&str> {
+        self.blocks.cwd()
+    }
+
+    pub fn scroll_to_block(&mut self, id: u64) -> bool {
+        let Some(line) = self.blocks.prompt_line(&self.term, id) else {
+            return false;
+        };
+        let offset = self.display_offset() as i32;
+        self.term.scroll_display(Scroll::Delta(-line - offset));
+        true
     }
 
     pub fn take_replies(&mut self) -> Vec<u8> {
@@ -166,10 +217,11 @@ impl Emulator {
     }
 
     pub fn resize(&mut self, cols: usize, rows: usize) {
-        self.term.resize(Size {
+        let size = Size {
             cols: cols.max(1),
             rows: rows.max(1),
-        });
+        };
+        self.blocks.resize(&mut self.term, |term| term.resize(size));
     }
 
     pub fn size(&self) -> (usize, usize) {
@@ -546,6 +598,132 @@ fn to_array(c: Rgb) -> [u8; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn run(e: &mut Emulator, cmd: &str, output: &[String], code: i32) {
+        e.feed(b"\x1b]7;file://pc/C:/work\x07\x1b]133;A\x07PS> \x1b]133;B\x07");
+        e.feed(cmd.as_bytes());
+        e.feed(b"\r\n\x1b]133;C\x07");
+        for line in output {
+            e.feed(line.as_bytes());
+            e.feed(b"\r\n");
+        }
+        e.feed(format!("\x1b]133;D;{code}\x07").as_bytes());
+    }
+
+    fn lines(prefix: &str, n: usize) -> Vec<String> {
+        (0..n).map(|i| format!("{prefix}{i}")).collect()
+    }
+
+    fn output(e: &Emulator, index: usize) -> Option<String> {
+        let id = e.blocks().nth(index)?.id;
+        e.block_text(id, BlockPart::Output)
+    }
+
+    #[test]
+    fn a_block_records_command_output_exit_code_and_cwd() {
+        let mut e = Emulator::new(40, 10);
+        run(&mut e, "dir", &lines("out", 2), 3);
+        e.feed(b"\x1b]133;A\x07PS> \x1b]133;B\x07");
+        let block = e.blocks().next().unwrap().clone();
+        assert_eq!(block.command, "dir");
+        assert_eq!(block.exit, Some(3));
+        assert!(block.failed());
+        assert_eq!(block.cwd.as_deref(), Some("C:/work"));
+        assert_eq!(output(&e, 0).as_deref(), Some("out0\nout1"));
+        assert_eq!(e.cwd(), Some("C:/work"));
+        let spans = e.block_spans();
+        assert_eq!(
+            (spans[0].first, spans[0].last, spans[0].failed),
+            (0, 2, true)
+        );
+        assert_eq!((spans[1].first, spans[1].running), (3, false));
+    }
+
+    #[test]
+    fn an_empty_command_makes_no_block() {
+        let mut e = Emulator::new(40, 10);
+        run(&mut e, "", &[], 0);
+        run(&mut e, "  ", &[], 0);
+        assert_eq!(e.blocks().count(), 0);
+    }
+
+    #[test]
+    fn blocks_keep_their_text_while_output_scrolls() {
+        let mut e = Emulator::new(40, 5);
+        run(&mut e, "first", &lines("a", 3), 0);
+        run(&mut e, "second", &lines("b", 30), 0);
+        run(&mut e, "third", &lines("c", 2), 0);
+        assert_eq!(output(&e, 0).as_deref(), Some("a0\na1\na2"));
+        assert_eq!(output(&e, 1).unwrap().lines().count(), 30);
+        assert_eq!(output(&e, 2).as_deref(), Some("c0\nc1"));
+    }
+
+    #[test]
+    fn a_full_scrollback_drops_old_blocks_but_keeps_recent_ones_exact() {
+        let mut e = Emulator::with_history(40, 5, 20);
+        run(&mut e, "old", &lines("o", 3), 0);
+        for i in 0..10 {
+            run(&mut e, &format!("cmd{i}"), &lines(&format!("x{i}-"), 7), 0);
+        }
+        run(&mut e, "last", &lines("l", 4), 1);
+        assert_eq!(output(&e, 0), None);
+        let last = e.blocks().count() - 1;
+        assert_eq!(output(&e, last).as_deref(), Some("l0\nl1\nl2\nl3"));
+        assert_eq!(output(&e, last - 1).unwrap(), lines("x9-", 7).join("\n"));
+    }
+
+    #[test]
+    fn blocks_follow_reflow_when_columns_change() {
+        let mut e = Emulator::new(20, 6);
+        run(
+            &mut e,
+            "wide",
+            &["0123456789012345".to_owned(), "z".to_owned()],
+            0,
+        );
+        run(&mut e, "next", &lines("n", 12), 0);
+        e.resize(8, 6);
+        assert_eq!(output(&e, 0).as_deref(), Some("0123456789012345\nz"));
+        assert_eq!(output(&e, 1).unwrap(), lines("n", 12).join("\n"));
+        e.resize(30, 6);
+        assert_eq!(output(&e, 0).as_deref(), Some("0123456789012345\nz"));
+        assert_eq!(e.blocks().nth(1).unwrap().command, "next");
+    }
+
+    #[test]
+    fn clearing_the_scrollback_forgets_blocks() {
+        let mut e = Emulator::new(40, 5);
+        run(&mut e, "a", &lines("a", 10), 0);
+        assert_eq!(e.blocks().count(), 1);
+        e.feed(b"\x1b[H\x1b[2J\x1b[3J");
+        e.feed(b"more\r\n");
+        assert_eq!(e.blocks().count(), 0);
+    }
+
+    #[test]
+    fn the_alternate_screen_does_not_move_blocks() {
+        let mut e = Emulator::new(40, 5);
+        run(&mut e, "a", &lines("a", 8), 0);
+        e.feed(b"\x1b]133;A\x07PS> \x1b]133;B\x07vim\r\n\x1b]133;C\x07\x1b[?1049h");
+        for _ in 0..20 {
+            e.feed(b"full screen\r\n");
+        }
+        assert!(e.block_spans().is_empty());
+        e.feed(b"\x1b[?1049l\x1b]133;D;0\x07");
+        assert_eq!(output(&e, 0).unwrap(), lines("a", 8).join("\n"));
+        assert_eq!(e.blocks().nth(1).unwrap().command, "vim");
+    }
+
+    #[test]
+    fn jumping_to_a_block_puts_its_prompt_on_the_top_row() {
+        let mut e = Emulator::new(40, 5);
+        run(&mut e, "first", &lines("a", 3), 0);
+        run(&mut e, "second", &lines("b", 30), 0);
+        let id = e.blocks().next().unwrap().id;
+        assert!(e.scroll_to_block(id));
+        assert_eq!(e.block_spans()[0].first, 0);
+        assert!(row_text(&e.screen(), 0).starts_with("PS> first"));
+    }
 
     fn row_text(screen: &Screen, row: usize) -> String {
         screen.cells[row * screen.cols..(row + 1) * screen.cols]
