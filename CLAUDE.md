@@ -47,6 +47,7 @@ Claude is the only maintainer of this repo. Sergio is the user: he says what he 
 
 ## Tooling notes
 
+- Idle RSS depends on the exe's path (the GPU driver keeps per-path state): the same binary measured 81 MB from `/tmp` and 111 MB from `target/release`. For an A/B, copy each build in turn to one path, run it once to warm, then measure.
 - MSRV is 1.94.1 because the `anthropic` SDK needs it; newer clippy lints come with it.
 - Windows, Git Bash. Python edit scripts with Rust escapes (`\x1b`, `\\`) get mangled through heredocs and `sed`; put such text through the Edit tool or a script file in the scratchpad, then grep for control bytes.
 - `RUST_LOG=argus=debug` for app logs; `ARGUS_VULKAN_DRIVERS` or `[gpu] vulkan_drivers` picks the Vulkan driver (Sergio's laptop uses `*amd*` to keep the dGPU asleep).
