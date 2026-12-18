@@ -12,6 +12,9 @@ serde.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
 anyhow.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
+keyring.workspace = true
 
 [lints]
 workspace = true

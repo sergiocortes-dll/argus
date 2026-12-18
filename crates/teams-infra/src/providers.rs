@@ -1,0 +1,435 @@
+use anyhow::{Context, Result, bail};
+use serde::Deserialize;
+use teams_application::{Credential, Hosts, RemoteRepo, RepoHost};
+use teams_domain::GitProvider;
+
+use crate::http::{Auth, Http, Response, check_workspace, same_origin, strip_userinfo};
+
+const BITBUCKET_API: &str = "https://api.bitbucket.org/2.0";
+const GITHUB_API: &str = "https://api.github.com";
+const MAX_PAGES: usize = 50;
+
+pub struct HttpHosts {
+    bitbucket: String,
+    github: String,
+}
+
+impl Default for HttpHosts {
+    fn default() -> Self {
+        Self::with_urls(BITBUCKET_API, GITHUB_API)
+    }
+}
+
+impl HttpHosts {
+    pub fn with_urls(bitbucket: &str, github: &str) -> Self {
+        Self {
+            bitbucket: bitbucket.trim_end_matches('/').to_owned(),
+            github: github.trim_end_matches('/').to_owned(),
+        }
+    }
+}
+
+impl Hosts for HttpHosts {
+    fn host(
+        &self,
+        provider: GitProvider,
+        workspace: &str,
+        credential: Credential,
+    ) -> Result<Box<dyn RepoHost>> {
+        check_workspace(workspace)?;
+        let workspace = workspace.to_owned();
+        match provider {
+            GitProvider::Bitbucket => Ok(Box::new(Bitbucket {
+                http: Http::new(),
+                api: self.bitbucket.clone(),
+                workspace,
+                user: credential
+                    .user
+                    .context("Bitbucket needs the Atlassian account email")?,
+                token: credential.token,
+            })),
+            GitProvider::GitHub => Ok(Box::new(GitHub {
+                http: Http::new(),
+                api: self.github.clone(),
+                workspace,
+                token: credential.token,
+            })),
+            other => bail!("{other} is not supported yet; use github or bitbucket"),
+        }
+    }
+}
+
+struct Bitbucket {
+    http: Http,
+    api: String,
+    workspace: String,
+    user: String,
+    token: String,
+}
+
+#[derive(Deserialize)]
+struct BitbucketPage {
+    values: Vec<BitbucketRepo>,
+    next: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct BitbucketRepo {
+    slug: String,
+    mainbranch: Option<BitbucketBranch>,
+    #[serde(default)]
+    links: BitbucketLinks,
+}
+
+#[derive(Deserialize)]
+struct BitbucketBranch {
+    name: String,
+}
+
+#[derive(Deserialize, Default)]
+struct BitbucketLinks {
+    #[serde(default)]
+    clone: Vec<BitbucketClone>,
+}
+
+#[derive(Deserialize)]
+struct BitbucketClone {
+    name: String,
+    href: String,
+}
+
+impl Bitbucket {
+    fn get(&self, url: &str) -> Result<Response> {
+        let response = self
+            .http
+            .get(url, &Auth::Basic(&self.user, &self.token), &[])?;
+        match response.status {
+            200..=299 => Ok(response),
+            401 => bail!("Bitbucket rejected the email or API token (401)"),
+            403 => bail!(
+                "the API token cannot read repositories of workspace {} (403); it needs the read:repository:bitbucket scope",
+                self.workspace
+            ),
+            404 => bail!("Bitbucket has no workspace {} (404)", self.workspace),
+            status => bail!("Bitbucket answered {status}"),
+        }
+    }
+
+    fn first_page(&self, pagelen: u32) -> String {
+        format!(
+            "{}/repositories/{}?pagelen={pagelen}&sort=slug&fields=next,values.slug,values.mainbranch.name,values.links.clone",
+            self.api, self.workspace
+        )
+    }
+}
+
+impl RepoHost for Bitbucket {
+    fn verify(&self) -> Result<()> {
+        self.get(&self.first_page(1)).map(drop)
+    }
+
+    fn list_repositories(&self) -> Result<Vec<RemoteRepo>> {
+        let mut repos = Vec::new();
+        let mut url = Some(self.first_page(100));
+        for _ in 0..MAX_PAGES {
+            let Some(next) = url.take() else { break };
+            if !same_origin(&self.api, &next) {
+                bail!("Bitbucket sent a next page outside its API: {next}");
+            }
+            let page: BitbucketPage = serde_json::from_str(&self.get(&next)?.body)
+                .context("unexpected Bitbucket answer")?;
+            repos.extend(page.values.into_iter().map(|r| {
+                let clone_url = r
+                    .links
+                    .clone
+                    .iter()
+                    .find(|c| c.name == "https")
+                    .map(|c| strip_userinfo(&c.href))
+                    .unwrap_or_else(|| {
+                        format!("https://bitbucket.org/{}/{}.git", self.workspace, r.slug)
+                    });
+                RemoteRepo {
+                    name: r.slug,
+                    clone_url,
+                    default_branch: r.mainbranch.map(|b| b.name),
+                }
+            }));
+            url = page.next;
+        }
+        Ok(repos)
+    }
+}
+
+struct GitHub {
+    http: Http,
+    api: String,
+    workspace: String,
+    token: String,
+}
+
+#[derive(Deserialize)]
+struct GitHubRepo {
+    name: String,
+    clone_url: String,
+    default_branch: Option<String>,
+    owner: GitHubOwner,
+}
+
+#[derive(Deserialize)]
+struct GitHubOwner {
+    login: String,
+}
+
+const GITHUB_HEADERS: [(&str, &str); 2] = [
+    ("Accept", "application/vnd.github+json"),
+    ("X-GitHub-Api-Version", "2022-11-28"),
+];
+
+impl GitHub {
+    fn get(&self, url: &str) -> Result<Response> {
+        let response = self
+            .http
+            .get(url, &Auth::Bearer(&self.token), &GITHUB_HEADERS)?;
+        match response.status {
+            200..=299 => Ok(response),
+            401 => bail!("GitHub rejected the token (401)"),
+            403 => bail!(
+                "GitHub refused the request (403); check the token's permissions or rate limit"
+            ),
+            status => bail!("GitHub answered {status}"),
+        }
+    }
+}
+
+fn next_link(header: Option<&str>) -> Option<String> {
+    header?.split(',').find_map(|part| {
+        let (url, params) = part.split_once(';')?;
+        params
+            .split(';')
+            .any(|p| p.trim() == "rel=\"next\"")
+            .then(|| {
+                url.trim()
+                    .trim_start_matches('<')
+                    .trim_end_matches('>')
+                    .to_owned()
+            })
+    })
+}
+
+impl RepoHost for GitHub {
+    fn verify(&self) -> Result<()> {
+        self.get(&format!("{}/user", self.api)).map(drop)
+    }
+
+    fn list_repositories(&self) -> Result<Vec<RemoteRepo>> {
+        let mut repos = Vec::new();
+        let mut url = Some(format!(
+            "{}/user/repos?per_page=100&sort=full_name&affiliation=owner,collaborator,organization_member",
+            self.api
+        ));
+        for _ in 0..MAX_PAGES {
+            let Some(next) = url.take() else { break };
+            if !same_origin(&self.api, &next) {
+                bail!("GitHub sent a next page outside its API: {next}");
+            }
+            let response = self.get(&next)?;
+            let page: Vec<GitHubRepo> =
+                serde_json::from_str(&response.body).context("unexpected GitHub answer")?;
+            repos.extend(
+                page.into_iter()
+                    .filter(|r| r.owner.login.eq_ignore_ascii_case(&self.workspace))
+                    .map(|r| RemoteRepo {
+                        name: r.name,
+                        clone_url: r.clone_url,
+                        default_branch: r.default_branch,
+                    }),
+            );
+            url = next_link(response.link.as_deref());
+        }
+        Ok(repos)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http::server::{Reply, ok, serve, status};
+
+    fn credential(user: Option<&str>) -> Credential {
+        Credential {
+            user: user.map(str::to_owned),
+            token: "tok".into(),
+        }
+    }
+
+    fn bitbucket(base: &str) -> Box<dyn RepoHost> {
+        HttpHosts::with_urls(base, "http://unused")
+            .host(
+                GitProvider::Bitbucket,
+                "tekusco",
+                credential(Some("me@tekus.co")),
+            )
+            .unwrap()
+    }
+
+    fn github(base: &str) -> Box<dyn RepoHost> {
+        HttpHosts::with_urls("http://unused", base)
+            .host(GitProvider::GitHub, "acme", credential(None))
+            .unwrap()
+    }
+
+    #[test]
+    fn bitbucket_follows_pages_with_basic_auth_and_plain_clone_urls() {
+        let (base, requests) = serve(|base| {
+            vec![
+                ok(&format!(
+                    r#"{{"values":[{{"slug":"ark_db","mainbranch":{{"name":"develop"}},"links":{{"clone":[{{"name":"ssh","href":"git@bitbucket.org:tekusco/ark_db.git"}},{{"name":"https","href":"https://me@bitbucket.org/tekusco/ark_db.git"}}]}}}}],"next":"{base}/repositories/tekusco?page=2"}}"#
+                )),
+                ok(r#"{"values":[{"slug":"empty","mainbranch":null}]}"#),
+            ]
+        });
+        let repos = bitbucket(&base).list_repositories().unwrap();
+        assert_eq!(
+            repos,
+            [
+                RemoteRepo {
+                    name: "ark_db".into(),
+                    clone_url: "https://bitbucket.org/tekusco/ark_db.git".into(),
+                    default_branch: Some("develop".into()),
+                },
+                RemoteRepo {
+                    name: "empty".into(),
+                    clone_url: "https://bitbucket.org/tekusco/empty.git".into(),
+                    default_branch: None,
+                },
+            ]
+        );
+        let first = requests.recv().unwrap();
+        assert!(
+            first
+                .line
+                .starts_with("GET /repositories/tekusco?pagelen=100"),
+            "{}",
+            first.line
+        );
+        assert_eq!(first.authorization, "Basic bWVAdGVrdXMuY286dG9r");
+        assert!(requests.recv().unwrap().line.contains("page=2"));
+    }
+
+    #[test]
+    fn bitbucket_errors_name_the_cause() {
+        let (base, _requests) = serve(|_| vec![status(401), status(403), status(404)]);
+        let host = bitbucket(&base);
+        for expected in [
+            "API token (401)",
+            "read:repository:bitbucket",
+            "no workspace tekusco",
+        ] {
+            let err = host.verify().unwrap_err().to_string();
+            assert!(err.contains(expected), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_next_page_on_another_host_is_refused_before_sending_the_token() {
+        let (base, _requests) = serve(|_| {
+            vec![ok(
+                r#"{"values":[],"next":"http://evil.example/repositories/tekusco?page=2"}"#,
+            )]
+        });
+        let err = bitbucket(&base).list_repositories().unwrap_err();
+        assert!(err.to_string().contains("outside its API"), "{err}");
+    }
+
+    #[test]
+    fn github_keeps_the_workspace_owner_and_follows_link_headers() {
+        let (base, requests) = serve(|base| {
+            vec![
+                Reply {
+                    status: 200,
+                    headers: vec![(
+                        "Link".into(),
+                        format!(r#"<{base}/user/repos?page=2>; rel="next", <{base}/user/repos?page=2>; rel="last""#),
+                    )],
+                    body: r#"[{"name":"site","clone_url":"https://github.com/acme/site.git","default_branch":"main","owner":{"login":"Acme"}},{"name":"dotfiles","clone_url":"https://github.com/me/dotfiles.git","default_branch":"main","owner":{"login":"me"}}]"#.into(),
+                },
+                ok(r#"[{"name":"api","clone_url":"https://github.com/acme/api.git","default_branch":"trunk","owner":{"login":"acme"}}]"#),
+            ]
+        });
+        let repos = github(&base).list_repositories().unwrap();
+        let names: Vec<_> = repos
+            .iter()
+            .map(|r| (r.name.as_str(), r.default_branch.as_deref()))
+            .collect();
+        assert_eq!(names, [("site", Some("main")), ("api", Some("trunk"))]);
+        assert_eq!(requests.recv().unwrap().authorization, "Bearer tok");
+    }
+
+    #[test]
+    fn github_verify_checks_the_token() {
+        let (base, requests) = serve(|_| vec![ok(r#"{"login":"me"}"#), status(401)]);
+        let host = github(&base);
+        host.verify().unwrap();
+        assert!(requests.recv().unwrap().line.starts_with("GET /user "));
+        assert!(
+            host.verify()
+                .unwrap_err()
+                .to_string()
+                .contains("rejected the token")
+        );
+    }
+
+    #[test]
+    fn link_headers_yield_only_the_next_page() {
+        assert_eq!(
+            next_link(Some(
+                r#"<https://a/x?page=1>; rel="prev", <https://a/x?page=3>; rel="next""#
+            )),
+            Some("https://a/x?page=3".into())
+        );
+        assert_eq!(next_link(Some(r#"<https://a/x?page=1>; rel="prev""#)), None);
+        assert_eq!(next_link(None), None);
+    }
+
+    #[test]
+    fn unsafe_workspaces_and_missing_users_are_rejected() {
+        let hosts = HttpHosts::default();
+        assert!(
+            hosts
+                .host(GitProvider::GitHub, "a/b", credential(None))
+                .is_err()
+        );
+        assert!(
+            hosts
+                .host(GitProvider::Bitbucket, "tekusco", credential(None))
+                .is_err()
+        );
+        assert!(
+            hosts
+                .host(GitProvider::GitLab, "x", credential(None))
+                .is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+mod live {
+    use super::*;
+
+    #[test]
+    #[ignore = "reaches api.github.com"]
+    fn native_tls_reaches_github() {
+        let host = HttpHosts::default()
+            .host(
+                GitProvider::GitHub,
+                "acme",
+                Credential {
+                    user: None,
+                    token: "invalid".into(),
+                },
+            )
+            .unwrap();
+        let err = host.verify().unwrap_err().to_string();
+        assert!(err.contains("(401)"), "{err}");
+    }
+}

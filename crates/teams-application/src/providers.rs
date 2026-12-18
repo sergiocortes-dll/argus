@@ -281,7 +281,10 @@ mod tests {
         let hosts = FakeHosts::with_token("secret");
         let events =
             connect_git(&mut store, &credentials, &hosts, bitbucket(&team, "secret")).unwrap();
-        assert!(matches!(events.last(), Some(TeamEvent::GitConnected { .. })));
+        assert!(matches!(
+            events.last(),
+            Some(TeamEvent::GitConnected { .. })
+        ));
         let saved = store.load(&team).unwrap();
         let git = saved.git().unwrap();
         assert_eq!(git.workspace, "tekusco");
