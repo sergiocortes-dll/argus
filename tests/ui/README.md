@@ -23,6 +23,7 @@ One command per line; `#` starts a comment line.
 | `expect-focused <text>` | The focused pane contains the text. |
 | `clipboard <text>`, `expect-clipboard <text>` | Sets or checks the in-memory clipboard. |
 | `expect-opened <uri>` | A link with that URI was opened. |
-| `cli <args>` | Runs `argus <args>` (`team`, `repo`, `task`, `worktree`) on the script's teams, kept in `<out>/home` and fresh each run. Arguments split on spaces. |
+| `cli <args>` | Runs `argus <args>` (`team`, `repo`, `task`, `worktree`, `git`) on the script's teams, kept in `<out>/home` and fresh each run. Arguments split on spaces. |
+| `fake-provider <name>=<path>...` | Serves a local Bitbucket-shaped API listing those repositories, cloned from the given paths. Without it, script mode points the provider APIs at an unreachable address. Script mode keeps credentials in memory, never in the OS keyring. |
 
 Typed commands echo, so wait for output the command line does not contain, e.g. `echo ("argus-" + 2)` and `wait-for argus-2`.

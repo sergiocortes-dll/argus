@@ -4,6 +4,7 @@ mod bench;
 mod cli;
 mod clipboard;
 mod config;
+mod fake_provider;
 mod frame;
 mod ime;
 mod layout;
@@ -12,6 +13,7 @@ mod pane;
 mod panel;
 mod placement;
 mod pointer;
+mod remotes;
 mod script;
 mod search;
 mod shortcuts;
@@ -44,6 +46,7 @@ use winit::window::{Window, WindowId};
 enum AppEvent {
     Pty(PaneId, PtyEvent),
     ConfigChanged,
+    Job(u64, remotes::Job),
 }
 
 #[derive(Default)]
@@ -97,7 +100,8 @@ struct App {
     script: Option<script::Script>,
     preedit: Option<ime::Preedit>,
     teams: Option<teams::Teams>,
-    teams_home: Option<PathBuf>,
+    team_env: Option<teams::Env>,
+    next_job: u64,
     panel: Option<panel::Panel>,
     ime_area: Option<[u32; 4]>,
     placement: Option<placement::Placement>,
@@ -174,7 +178,8 @@ impl App {
             script: None,
             preedit: None,
             teams: None,
-            teams_home: None,
+            team_env: None,
+            next_job: 0,
             panel: None,
             ime_area: None,
             placement: placement_path.as_deref().and_then(placement::load),
@@ -766,6 +771,7 @@ impl ApplicationHandler<AppEvent> for App {
                 self.close_pane(id);
             }
             AppEvent::ConfigChanged => self.reload_config(),
+            AppEvent::Job(id, job) => self.job_done(id, job),
         }
     }
 
@@ -915,7 +921,7 @@ fn main() -> Result<()> {
     let args = Args::parse()?;
     if let Some(command) = &args.command {
         let home = config::dir().ok_or_else(|| anyhow::anyhow!("no home folder"))?;
-        return cli::run(&home, command);
+        return cli::run(&teams::Env::os(home), command);
     }
     diag::start();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
@@ -967,12 +973,12 @@ fn main() -> Result<()> {
         }
         app.script = Some(script::Script::load(path, out)?);
         app.clipboard = clipboard::Clipboard::Memory(String::new());
-        app.teams_home = Some(home);
+        app.team_env = Some(teams::Env::isolated(home));
     } else {
-        app.teams_home = config::dir();
+        app.team_env = config::dir().map(teams::Env::os);
     }
-    if let Some(home) = &app.teams_home {
-        match teams::Teams::open(home) {
+    if let Some(env) = &app.team_env {
+        match teams::Teams::open(&env.home) {
             Ok(teams) => app.teams = Some(teams),
             Err(e) => log::error!("teams: {e:#}"),
         }

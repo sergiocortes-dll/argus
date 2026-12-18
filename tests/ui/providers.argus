@@ -1,0 +1,38 @@
+wait-for PS C:\
+cli team new acme
+fake-provider argus=. zeta=.
+key ctrl+shift+k
+expect ⚙ connect a git provider
+expect-not add a repository
+type connect
+key enter
+expect Git provider ›
+type bit
+key enter
+expect bitbucket.org/<workspace>
+type acme
+key enter
+expect Atlassian account email
+type me@acme.dev
+key enter
+expect read:repository
+clipboard secret-token
+key ctrl+shift+v
+expect Token › ••••••••••••
+expect-not secret-token
+shot token
+key enter
+wait-for zeta  main
+expect argus  main
+shot remotes
+key enter
+wait-for Added argus on main
+expect ✓ argus
+shot cloned
+key escape
+cli repo list
+key ctrl+shift+k
+expect + add a repository from bitbucket acme
+expect ⚙ reconnect bitbucket
+key escape
+cli git status

@@ -1,14 +1,25 @@
 use std::path::PathBuf;
 
 use render::GridCell;
+use teams_application::RemoteRepo;
+use teams_domain::GitProvider;
 use terminal_infra::{Key, NamedKey};
 
 use crate::App;
+use crate::shortcuts::Action;
 use crate::view::{ACTIVE_BG, ACTIVE_FG, TAB_BG, TAB_FG, cell};
 
 const WIDTH: usize = 72;
 const MAX_ROWS: usize = 10;
 const ERROR_FG: [u8; 3] = [0xe0, 0x6c, 0x75];
+const NOTE_FG: [u8; 3] = [0x98, 0xc3, 0x79];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Ask {
+    Workspace(GitProvider),
+    User(GitProvider, String),
+    Token(GitProvider, String, Option<String>),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Pick {
@@ -16,6 +27,17 @@ pub(crate) enum Pick {
     CreateTeam(String),
     Open(PathBuf),
     Explain(String),
+    Connect,
+    Provider(GitProvider),
+    Submit(Ask, String),
+    Remotes,
+    Clone(RemoteRepo),
+}
+
+pub(crate) struct Prompt {
+    pub ask: Ask,
+    pub hint: String,
+    pub secret: bool,
 }
 
 pub(crate) struct Entry {
@@ -26,28 +48,46 @@ pub(crate) struct Entry {
 
 pub(crate) struct Panel {
     pub title: &'static str,
-    pub empty: &'static str,
+    pub empty: String,
     pub entries: Vec<Entry>,
     pub creates_teams: bool,
     pub filter: String,
     pub selected: usize,
     pub error: Option<String>,
+    pub note: Option<String>,
+    pub prompt: Option<Prompt>,
+    pub job: Option<u64>,
 }
 
 impl Panel {
-    pub(crate) fn new(title: &'static str, empty: &'static str) -> Self {
+    pub(crate) fn new(title: &'static str, empty: impl Into<String>) -> Self {
         Self {
             title,
-            empty,
+            empty: empty.into(),
             entries: Vec::new(),
             creates_teams: false,
             filter: String::new(),
             selected: 0,
             error: None,
+            note: None,
+            prompt: None,
+            job: None,
         }
     }
 
+    pub(crate) fn prompt(title: &'static str, ask: Ask, hint: String, secret: bool) -> Self {
+        let mut panel = Self::new(title, "");
+        panel.prompt = Some(Prompt { ask, hint, secret });
+        panel
+    }
+
     fn visible(&self) -> Vec<(String, Pick)> {
+        if let Some(prompt) = &self.prompt {
+            return vec![(
+                format!(" {}", prompt.hint),
+                Pick::Submit(prompt.ask.clone(), self.filter.clone()),
+            )];
+        }
         let filter = self.filter.trim().to_lowercase();
         let mut visible: Vec<(String, Pick)> = self
             .entries
@@ -67,8 +107,12 @@ impl Panel {
 
     pub(crate) fn draw(&self, cells: &mut [GridCell], cols: usize, rows: usize) {
         let visible = self.visible();
+        let typed = match &self.prompt {
+            Some(prompt) if prompt.secret => "•".repeat(self.filter.chars().count()),
+            _ => self.filter.clone(),
+        };
         let mut lines = vec![(
-            format!(" {} › {}▏", self.title, self.filter),
+            format!(" {} › {typed}▏", self.title),
             ACTIVE_FG,
             TAB_BG,
             true,
@@ -84,6 +128,9 @@ impl Panel {
                 (TAB_FG, TAB_BG)
             };
             lines.push((label.clone(), fg, bg, false));
+        }
+        if let Some(note) = &self.note {
+            lines.push((format!(" {note}"), NOTE_FG, TAB_BG, false));
         }
         if let Some(error) = &self.error {
             lines.push((format!(" {error}"), ERROR_FG, TAB_BG, false));
@@ -111,9 +158,18 @@ impl App {
             return;
         };
         let plain = !self.mods.ctrl && !self.mods.alt && !self.logo;
+        let paste = self.settings.keymap.action(key, self.mods, self.logo) == Some(Action::Paste)
+            || matches!(key, Key::Char { base: "v" | "V", .. }
+                if self.mods.ctrl && !self.mods.shift && !self.mods.alt && !self.logo);
         let count = panel.visible().len();
         match key {
+            _ if paste => {
+                if let Some(text) = self.clipboard.get() {
+                    self.panel_type(text.lines().next().unwrap_or_default());
+                }
+            }
             Key::Named(NamedKey::Escape) => self.panel = None,
+            Key::Named(NamedKey::Enter) if panel.job.is_some() => {}
             Key::Named(NamedKey::Enter) => {
                 if let Some((_, pick)) = panel.visible().into_iter().nth(panel.selected) {
                     self.pick(pick);
@@ -148,6 +204,7 @@ impl App {
     pub(crate) fn panel_error(&mut self, error: String) {
         if let Some(panel) = &mut self.panel {
             panel.error = Some(error);
+            self.pacer.mark_dirty();
         }
     }
 }
@@ -178,6 +235,22 @@ mod tests {
         assert_eq!(visible[1].1, Pick::CreateTeam("tek".into()));
         panel.filter = "tekus".into();
         assert_eq!(panel.visible().len(), 1);
+    }
+
+    #[test]
+    fn a_secret_prompt_masks_what_is_typed_and_submits_it() {
+        let ask = Ask::Token(GitProvider::GitHub, "acme".into(), None);
+        let mut panel = Panel::prompt("Token", ask.clone(), "paste it".into(), true);
+        panel.filter = "ghp_secret".into();
+        assert_eq!(
+            panel.visible(),
+            [(" paste it".into(), Pick::Submit(ask, "ghp_secret".into()))]
+        );
+        let mut cells = vec![cell(' ', TAB_FG, [0; 3], false); 80 * 6];
+        panel.draw(&mut cells, 80, 6);
+        let text: String = cells.iter().map(|c| c.ch).collect();
+        assert!(!text.contains("secret"), "{text}");
+        assert!(text.contains("Token › ••••••••••"), "{text}");
     }
 
     #[test]

@@ -9,6 +9,7 @@ const BITBUCKET_API: &str = "https://api.bitbucket.org/2.0";
 const GITHUB_API: &str = "https://api.github.com";
 const MAX_PAGES: usize = 50;
 
+#[derive(Clone)]
 pub struct HttpHosts {
     bitbucket: String,
     github: String,

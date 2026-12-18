@@ -39,6 +39,7 @@ enum Step {
     ExpectClipboard(String),
     ExpectOpened(String),
     Cli(String),
+    FakeProvider(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -160,6 +161,7 @@ fn parse_step(cmd: &str, arg: &str) -> Result<Step> {
         "expect-clipboard" => Step::ExpectClipboard(arg.to_owned()),
         "expect-opened" => Step::ExpectOpened(text()?),
         "cli" => Step::Cli(text()?),
+        "fake-provider" => Step::FakeProvider(text()?),
         _ => bail!("unknown command {cmd:?}"),
     })
 }
@@ -427,15 +429,28 @@ impl App {
                 }
             }
             Step::Cli(line) => {
-                let Some(home) = self.teams_home.clone() else {
+                let Some(env) = self.team_env.clone() else {
                     bail!("teams are unavailable");
                 };
                 let args: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
-                crate::cli::run(&home, &args)?;
+                crate::cli::run(&env, &args)?;
                 if let Some(teams) = &mut self.teams {
                     teams.reload()?;
                 }
                 self.relayout();
+            }
+            Step::FakeProvider(spec) => {
+                let mut repos = Vec::new();
+                for pair in spec.split_whitespace() {
+                    let (name, path) = pair.split_once('=').context("expected name=path")?;
+                    repos.push((name, std::path::absolute(path)?));
+                }
+                let refs: Vec<_> = repos.iter().map(|(n, p)| (*n, p.as_path())).collect();
+                let base = crate::fake_provider::start(&refs)?;
+                let Some(env) = &mut self.team_env else {
+                    bail!("teams are unavailable");
+                };
+                env.hosts = teams_infra::HttpHosts::with_urls(&base, &base);
             }
             Step::ExpectOpened(uri) => {
                 let opened = self.script.as_ref().map(|s| s.opened.clone());

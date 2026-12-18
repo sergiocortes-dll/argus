@@ -1,14 +1,81 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use teams_application::{
-    CreateTeam, TeamStore, TeamSummary, create_team, list_teams, switch_team, worktree_dir,
+    CreateTeam, Credential, Credentials, TeamStore, TeamSummary, create_team, list_teams,
+    switch_team, worktree_dir,
 };
-use teams_domain::{TaskStatus, Team};
-use teams_infra::FsTeamStore;
+use teams_domain::{TaskStatus, Team, TeamName};
+use teams_infra::{FsTeamStore, HttpHosts, Keyring};
 
 use crate::App;
 use crate::panel::{Entry, Panel, Pick};
+
+#[derive(Clone)]
+pub(crate) enum Secrets {
+    Os,
+    Memory(Arc<Mutex<BTreeMap<String, Credential>>>),
+}
+
+impl Credentials for Secrets {
+    fn get(&self, key: &str) -> Result<Option<Credential>> {
+        match self {
+            Self::Os => Keyring.get(key),
+            Self::Memory(map) => Ok(map.lock().unwrap().get(key).cloned()),
+        }
+    }
+
+    fn set(&self, key: &str, credential: &Credential) -> Result<()> {
+        match self {
+            Self::Os => Keyring.set(key, credential),
+            Self::Memory(map) => {
+                map.lock()
+                    .unwrap()
+                    .insert(key.to_owned(), credential.clone());
+                Ok(())
+            }
+        }
+    }
+
+    fn delete(&self, key: &str) -> Result<()> {
+        match self {
+            Self::Os => Keyring.delete(key),
+            Self::Memory(map) => {
+                map.lock().unwrap().remove(key);
+                Ok(())
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Env {
+    pub home: PathBuf,
+    pub secrets: Secrets,
+    pub hosts: HttpHosts,
+}
+
+const UNREACHABLE: &str = "http://127.0.0.1:9";
+
+impl Env {
+    pub(crate) fn os(home: PathBuf) -> Self {
+        Self {
+            home,
+            secrets: Secrets::Os,
+            hosts: HttpHosts::default(),
+        }
+    }
+
+    pub(crate) fn isolated(home: PathBuf) -> Self {
+        Self {
+            home,
+            secrets: Secrets::Memory(Arc::default()),
+            hosts: HttpHosts::with_urls(UNREACHABLE, UNREACHABLE),
+        }
+    }
+}
 
 pub(crate) struct Teams {
     home: PathBuf,
@@ -49,13 +116,45 @@ impl Teams {
         Ok(())
     }
 
-    fn active_team(&self) -> Result<(PathBuf, Team)> {
+    pub(crate) fn active_name(&self) -> Result<TeamName> {
+        Ok(self
+            .active
+            .as_ref()
+            .context("no active team; pick one with the teams panel")?
+            .name
+            .clone())
+    }
+
+    pub(crate) fn active_team(&self) -> Result<(PathBuf, Team)> {
         let active = self
             .active
             .as_ref()
             .context("no active team; pick one with the teams panel")?;
         Ok((active.root.clone(), self.store.load(&active.name)?))
     }
+}
+
+fn git_entries(team: &Team) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    if let Some(git) = team.git() {
+        entries.push(Entry {
+            label: format!(
+                " + add a repository from {} {}",
+                git.provider, git.workspace
+            ),
+            search: "add repository clone".into(),
+            pick: Pick::Remotes,
+        });
+    }
+    entries.push(Entry {
+        label: match team.git() {
+            Some(git) => format!(" ⚙ reconnect {}", git.provider),
+            None => " ⚙ connect a git provider".into(),
+        },
+        search: "connect git provider github bitbucket".into(),
+        pick: Pick::Connect,
+    });
+    entries
 }
 
 fn work_entries(root: &Path, team: &Team) -> Vec<Entry> {
@@ -130,7 +229,10 @@ impl App {
             "No open tasks: argus task new <id> <title> --type <type>",
         );
         match self.teams.as_ref().map(Teams::active_team) {
-            Some(Ok((root, team))) => panel.entries = work_entries(&root, &team),
+            Some(Ok((root, team))) => {
+                panel.entries = work_entries(&root, &team);
+                panel.entries.extend(git_entries(&team));
+            }
             Some(Err(e)) => panel.error = Some(format!("{e:#}")),
             None => panel.error = Some("teams are unavailable; see the log".into()),
         }
@@ -140,6 +242,11 @@ impl App {
 
     pub(crate) fn pick(&mut self, pick: Pick) {
         let result = match pick {
+            Pick::Connect => return self.open_connect_panel(),
+            Pick::Provider(provider) => return self.pick_provider(provider),
+            Pick::Submit(ask, text) => return self.submit(ask, text),
+            Pick::Remotes => return self.open_remotes_panel(),
+            Pick::Clone(repo) => return self.clone_remote(repo),
             Pick::Explain(text) => return self.panel_error(text),
             Pick::Open(dir) => {
                 if !dir.is_dir() {

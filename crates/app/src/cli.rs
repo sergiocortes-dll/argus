@@ -1,17 +1,23 @@
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::io::BufRead;
+use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use teams_application::{
-    AddRepository, CreateTeam, CreateWorktree, OpenTask, TeamStore, add_repository, close_task,
-    create_team, create_worktree, list_teams, open_task, remove_worktree, switch_team,
-    worktree_dir,
+    AddRepository, ConnectGit, CreateTeam, CreateWorktree, Credentials, OpenTask, TeamStore,
+    add_remote_repository, add_repository, close_task, connect_git, create_team, create_worktree,
+    disconnect_git, find_remote, list_teams, open_task, remote_repositories, remove_worktree,
+    switch_team, worktree_dir,
 };
-use teams_domain::{TaskStatus, TeamName};
+use teams_domain::{GitProvider, TaskStatus, TeamName};
 use teams_infra::{FsTeamStore, GitCli};
 
-pub(crate) const COMMANDS: [&str; 4] = ["team", "repo", "task", "worktree"];
-const VALUED: [&str; 8] = [
+use crate::teams::Env;
+
+pub(crate) const COMMANDS: [&str; 5] = ["team", "repo", "task", "worktree", "git"];
+const TOKEN_VAR: &str = "ARGUS_GIT_TOKEN";
+const VALUED: [&str; 9] = [
+    "--user",
     "--root",
     "--template",
     "--name",
@@ -23,10 +29,31 @@ const VALUED: [&str; 8] = [
 ];
 const USAGE: &str = "usage:
   argus team list | use <name> | new <name> [--root <dir>] [--template <path template>]
-  argus repo list | add <url> [--name <name>] [--branch <base branch>]
+  argus repo list | remote | add <url or remote name> [--name <name>] [--branch <base branch>]
   argus task list | new <id> <title...> --type <type> [--sprint <sprint>] | close <id>
   argus worktree list | new <task> <repo> [--branch <branch>] | rm <task> <repo> [--force]
-  repo, task and worktree take --team <name>; the active team is the default.";
+  argus git status | disconnect | connect <github|bitbucket> <workspace> [--user <email>] [--branch <base>]
+  git connect reads the token from ARGUS_GIT_TOKEN or the first line of stdin;
+  Bitbucket API tokens need --user <Atlassian account email>.
+  repo, task, worktree and git take --team <name>; the active team is the default.";
+
+fn is_url(text: &str) -> bool {
+    text.contains(['/', '\\', ':', '@']) || std::path::Path::new(text).is_dir()
+}
+
+fn read_token() -> Result<String> {
+    if let Ok(token) = std::env::var(TOKEN_VAR)
+        && !token.trim().is_empty()
+    {
+        return Ok(token);
+    }
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line)?;
+    if line.trim().is_empty() {
+        bail!("no token: set {TOKEN_VAR} or pipe the token on stdin");
+    }
+    Ok(line)
+}
 
 struct Parsed<'a> {
     words: Vec<&'a str>,
@@ -65,9 +92,9 @@ fn team_name(store: &FsTeamStore, flag: Option<&&str>) -> Result<TeamName> {
     }
 }
 
-pub(crate) fn run(home: &Path, args: &[String]) -> Result<()> {
+pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
     let p = parse(args)?;
-    let mut store = FsTeamStore::open(home)?;
+    let mut store = FsTeamStore::open(&env.home)?;
     let git = GitCli;
     let team = || team_name(&store, p.flags.get("--team"));
     match p.words[..] {
@@ -106,6 +133,94 @@ pub(crate) fn run(home: &Path, args: &[String]) -> Result<()> {
             let team = store.load(&team()?)?;
             for repo in team.repositories() {
                 println!("{}  {}  {}", repo.name, repo.base_branch, repo.url);
+            }
+        }
+        ["repo", "remote"] => {
+            let name = team()?;
+            for remote in remote_repositories(&store, &env.secrets, &env.hosts, &name)? {
+                let mark = if remote.added { '*' } else { ' ' };
+                println!(
+                    "{mark} {}  {}  {}",
+                    remote.repo.name,
+                    remote.repo.default_branch.as_deref().unwrap_or("-"),
+                    remote.repo.clone_url
+                );
+            }
+        }
+        ["repo", "add", remote] if !is_url(remote) => {
+            let name = team()?;
+            let remotes = remote_repositories(&store, &env.secrets, &env.hosts, &name)?;
+            let repo = find_remote(remotes, remote)?;
+            println!("Cloning {}…", repo.clone_url);
+            let added = add_remote_repository(
+                &mut store,
+                &git,
+                &repo,
+                &name,
+                p.flags.get("--branch").copied(),
+            )?;
+            println!(
+                "{} {} on {} at {}",
+                if added.adopted { "Adopted" } else { "Added" },
+                added.repository.name,
+                added.repository.base_branch,
+                added.path.display()
+            );
+        }
+        ["git", "status"] => {
+            let name = team()?;
+            let team = store.load(&name)?;
+            match team.git() {
+                Some(git) => {
+                    let key = git
+                        .credential
+                        .as_deref()
+                        .and_then(|c| c.strip_prefix("keyring:"));
+                    let stored = match key {
+                        Some(key) => match env.secrets.get(key)? {
+                            Some(c) => format!(
+                                "token stored{}",
+                                c.user.map(|u| format!(" for {u}")).unwrap_or_default()
+                            ),
+                            None => "token missing; connect again".into(),
+                        },
+                        None => "no token reference".into(),
+                    };
+                    println!(
+                        "{} {}  base {}  {stored}",
+                        git.provider, git.workspace, git.base_branch
+                    );
+                }
+                None => println!("Team {name} has no git provider"),
+            }
+        }
+        ["git", "connect", provider, workspace] => {
+            let name = team()?;
+            let provider = GitProvider::parse(provider)
+                .with_context(|| format!("unknown provider {provider}; use github or bitbucket"))?;
+            let token = read_token()?;
+            connect_git(
+                &mut store,
+                &env.secrets,
+                &env.hosts,
+                ConnectGit {
+                    team: &name,
+                    provider,
+                    workspace,
+                    user: p.flags.get("--user").copied(),
+                    token: &token,
+                    base_branch: p.flags.get("--branch").copied(),
+                },
+            )?;
+            println!(
+                "Connected {name} to {provider} {workspace}; the token is in the OS credential store"
+            );
+        }
+        ["git", "disconnect"] => {
+            let name = team()?;
+            match disconnect_git(&mut store, &env.secrets, &name)? {
+                Some(provider) => println!("Disconnected {name} from {provider}"),
+                None => println!("Team {name} has no git provider"),
             }
         }
         ["repo", "add", url] => {

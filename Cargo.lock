@@ -182,6 +182,7 @@ dependencies = [
  "pollster",
  "render",
  "serde",
+ "serde_json",
  "teams-application",
  "teams-domain",
  "teams-infra",
