@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod bench;
+mod blocks;
 mod cli;
 mod clipboard;
 mod config;
@@ -252,6 +253,12 @@ impl App {
             self.pacer.mark_dirty();
             return;
         }
+        if pane.block.take().is_some() {
+            self.pacer.mark_dirty();
+            if key == Key::Named(NamedKey::Escape) {
+                return;
+            }
+        }
         let Some(bytes) = encode_key(&key, mods, pane.emulator.input_modes()) else {
             return;
         };
@@ -303,6 +310,18 @@ impl App {
                 self.open_work_panel();
                 false
             }
+            Action::PreviousBlock => {
+                self.step_block(true);
+                false
+            }
+            Action::NextBlock => {
+                self.step_block(false);
+                false
+            }
+            Action::CopyCommand => {
+                self.copy_block(terminal_infra::BlockPart::Command);
+                false
+            }
             Action::Search => {
                 self.open_search();
                 false
@@ -315,8 +334,17 @@ impl App {
     }
 
     fn spawn_pane(&mut self) -> Option<(PaneId, Pane)> {
-        let cwd = self.team_cwd();
+        let cwd = self.focused_cwd().or_else(|| self.team_cwd());
         self.spawn_pane_in(cwd)
+    }
+
+    fn focused_cwd(&self) -> Option<PathBuf> {
+        let pane = self
+            .workspace
+            .focused()
+            .and_then(|id| self.workspace.pane(id))?;
+        let dir = PathBuf::from(pane.emulator.cwd()?);
+        dir.is_dir().then_some(dir)
     }
 
     fn spawn_pane_in(&mut self, cwd: Option<PathBuf>) -> Option<(PaneId, Pane)> {
@@ -560,6 +588,7 @@ impl App {
 
     fn build_frame(&mut self, m: Metrics) {
         self.sync_search();
+        let block_detail = self.selected_block();
         let next = &mut self.next;
         next.clear();
         let focused = self.workspace.focused();
@@ -570,6 +599,15 @@ impl App {
             };
             pane.emulator
                 .screen_into(&mut pane.screen, focused == Some(*id));
+            let spans = pane.emulator.block_spans();
+            blocks::block_quads(
+                &spans,
+                pane.block,
+                *area,
+                pane.screen.rows,
+                m,
+                &mut next.quads,
+            );
             let screen = &pane.screen;
             if focused == Some(*id) || next.grids.is_empty() {
                 next.background = screen.background;
@@ -640,6 +678,7 @@ impl App {
             });
         }
         let status_line = status_line(self.teams.as_ref());
+        let status_line = status_line.map(|(team, detail)| (team, block_detail.unwrap_or(detail)));
         if let (Some(status), Some((team, detail))) = (self.view.status, status_line) {
             let cols = (status.w / m.cell.width).floor() as usize;
             view::status_bar(&team, &detail, cols, next.background, &mut next.cells);

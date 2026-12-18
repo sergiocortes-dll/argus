@@ -56,6 +56,11 @@ ansi = [
 # search = "ctrl+shift+f"
 # teams = "ctrl+shift+o"
 # work = "ctrl+shift+k"
+# Command blocks: select the previous/next one; with a block selected, copy
+# copies its output and copy_command its command line. Escape deselects.
+# previous_block = "ctrl+shift+up"
+# next_block = "ctrl+shift+down"
+# copy_command = "ctrl+alt+shift+c"
 
 [gpu]
 # Vulkan drivers Argus may load, e.g. "*amd*" to keep a hybrid laptop's

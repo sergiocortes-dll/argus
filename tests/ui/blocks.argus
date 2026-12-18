@@ -1,0 +1,37 @@
+wait-for PS C:\
+cli team new blocks
+type Write-Output one two
+key enter
+wait-blocks 1
+type cmd /c exit 3
+key enter
+wait-blocks 2
+type 1..30 | % { "line $_" }
+key enter
+wait-blocks 3
+shot blocks
+key ctrl+shift+up
+expect 1..30 | % { "line $_" }  ✓
+key ctrl+shift+up
+expect cmd /c exit 3  exit 3
+shot failed
+key ctrl+shift+up
+expect Write-Output one two  ✓
+key ctrl+shift+c
+expect-clipboard one\ntwo
+key ctrl+alt+shift+c
+expect-clipboard Write-Output one two
+key ctrl+shift+down
+expect cmd /c exit 3  exit 3
+key escape
+expect-not 3  exit 3
+type Write-Output after
+key enter
+wait-blocks 4
+expect-focused after
+type cd C:\Windows
+key enter
+wait-blocks 5
+key ctrl+shift+d
+wait 3000
+expect-focused PS C:\Windows>

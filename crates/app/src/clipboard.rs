@@ -48,7 +48,7 @@ impl Clipboard {
         }
     }
 
-    fn set(&mut self, text: String) {
+    pub(crate) fn set(&mut self, text: String) {
         if let Self::Memory(memory) = self {
             *memory = text;
         } else if let Some(clipboard) = self.system()
@@ -85,6 +85,7 @@ impl App {
             return;
         };
         let Some(text) = pane.emulator.selection_text() else {
+            self.copy_block(terminal_infra::BlockPart::Output);
             return;
         };
         pane.emulator.clear_selection();

@@ -18,6 +18,9 @@ pub(crate) enum Action {
     Search,
     Teams,
     Work,
+    PreviousBlock,
+    NextBlock,
+    CopyCommand,
 }
 
 const ACTIONS: &[(&str, Action)] = &[
@@ -37,6 +40,9 @@ const ACTIONS: &[(&str, Action)] = &[
     ("search", Action::Search),
     ("teams", Action::Teams),
     ("work", Action::Work),
+    ("previous_block", Action::PreviousBlock),
+    ("next_block", Action::NextBlock),
+    ("copy_command", Action::CopyCommand),
 ];
 
 #[cfg(not(target_os = "macos"))]
@@ -57,6 +63,9 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("search", "ctrl+shift+f"),
     ("teams", "ctrl+shift+o"),
     ("work", "ctrl+shift+k"),
+    ("previous_block", "ctrl+shift+up"),
+    ("next_block", "ctrl+shift+down"),
+    ("copy_command", "ctrl+alt+shift+c"),
 ];
 
 #[cfg(target_os = "macos")]
@@ -77,6 +86,9 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("search", "cmd+f"),
     ("teams", "cmd+shift+o"),
     ("work", "cmd+shift+k"),
+    ("previous_block", "cmd+up"),
+    ("next_block", "cmd+down"),
+    ("copy_command", "cmd+alt+c"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

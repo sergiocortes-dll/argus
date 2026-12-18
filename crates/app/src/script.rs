@@ -18,6 +18,7 @@ const WAIT_FOR: Duration = Duration::from_secs(15);
 enum Step {
     Wait(Duration),
     WaitFor(String),
+    WaitBlocks(usize),
     Type(String),
     Key(Combo),
     Hold(Combo),
@@ -52,6 +53,7 @@ struct Combo {
 enum Block {
     Until(Instant),
     Text(String, Instant),
+    Blocks(usize, Instant),
 }
 
 pub(crate) struct Script {
@@ -125,6 +127,7 @@ fn parse_step(cmd: &str, arg: &str) -> Result<Step> {
     Ok(match cmd {
         "wait" => Step::Wait(Duration::from_millis(arg.parse().context("milliseconds")?)),
         "wait-for" => Step::WaitFor(text()?),
+        "wait-blocks" => Step::WaitBlocks(arg.parse().context("block count")?),
         "type" => Step::Type(text()?),
         "key" => {
             let combo = combo(arg)?;
@@ -158,7 +161,7 @@ fn parse_step(cmd: &str, arg: &str) -> Result<Step> {
         "expect-not" => Step::ExpectNot(text()?),
         "expect-focused" => Step::ExpectFocused(text()?),
         "clipboard" => Step::SetClipboard(arg.to_owned()),
-        "expect-clipboard" => Step::ExpectClipboard(arg.to_owned()),
+        "expect-clipboard" => Step::ExpectClipboard(arg.replace("\\n", "\n")),
         "expect-opened" => Step::ExpectOpened(text()?),
         "cli" => Step::Cli(text()?),
         "fake-provider" => Step::FakeProvider(text()?),
@@ -301,6 +304,22 @@ impl App {
                     script.block = Some(Block::Until(due));
                     return;
                 }
+                Some(Block::Blocks(count, deadline)) => {
+                    let found = self.finished_blocks() >= count;
+                    let Some(script) = &mut self.script else {
+                        return;
+                    };
+                    if !found {
+                        if now < deadline {
+                            script.block = Some(Block::Blocks(count, deadline));
+                            return;
+                        }
+                        let line = script.steps[script.next - 1].0;
+                        script.failure =
+                            Some(format!("line {line}: timed out waiting for {count} blocks"));
+                        continue;
+                    }
+                }
                 Some(Block::Text(text, deadline)) => {
                     let found = self.frame_text().contains(&text);
                     let Some(script) = &mut self.script else {
@@ -353,6 +372,7 @@ impl App {
         match step {
             Step::Wait(duration) => self.block(Block::Until(now + duration)),
             Step::WaitFor(text) => self.block(Block::Text(text, now + WAIT_FOR)),
+            Step::WaitBlocks(count) => self.block(Block::Blocks(count, now + WAIT_FOR)),
             Step::Type(text) => {
                 for c in text.chars() {
                     let key = if c == ' ' {
@@ -511,6 +531,13 @@ impl App {
             out.push('\n');
         }
         out
+    }
+
+    fn finished_blocks(&self) -> usize {
+        self.workspace
+            .focused()
+            .and_then(|id| self.workspace.pane(id))
+            .map_or(0, |p| p.emulator.blocks().filter(|b| b.finished()).count())
     }
 
     fn focused_text(&mut self) -> String {

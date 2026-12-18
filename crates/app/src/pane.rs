@@ -13,6 +13,7 @@ pub(crate) struct Pane {
     title: Option<String>,
     shell_name: String,
     pub shell_pastes: bool,
+    pub block: Option<u64>,
 }
 
 impl Pane {
@@ -48,6 +49,7 @@ impl Pane {
             title: None,
             shell_name,
             shell_pastes,
+            block: None,
         }
     }
 
