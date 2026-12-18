@@ -1,0 +1,120 @@
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Result, bail};
+use teams_domain::{Branch, Team, TeamName};
+
+use crate::{Git, TeamStore};
+
+#[derive(Default)]
+pub(crate) struct Memory {
+    pub teams: BTreeMap<TeamName, (PathBuf, Team)>,
+    pub active: Option<TeamName>,
+    pub fail_save: bool,
+}
+
+impl TeamStore for Memory {
+    fn names(&self) -> Result<Vec<TeamName>> {
+        Ok(self.teams.keys().cloned().collect())
+    }
+
+    fn root(&self, name: &TeamName) -> Result<Option<PathBuf>> {
+        Ok(self.teams.get(name).map(|(root, _)| root.clone()))
+    }
+
+    fn active(&self) -> Result<Option<TeamName>> {
+        Ok(self.active.clone())
+    }
+
+    fn set_active(&mut self, name: &TeamName) -> Result<()> {
+        self.active = Some(name.clone());
+        Ok(())
+    }
+
+    fn create(&mut self, team: &Team, root: Option<&Path>) -> Result<PathBuf> {
+        let root = root.map_or_else(
+            || PathBuf::from(format!("/home/.argus/teams/{}", team.name())),
+            Path::to_owned,
+        );
+        self.teams
+            .insert(team.name().clone(), (root.clone(), team.clone()));
+        Ok(root)
+    }
+
+    fn load(&self, name: &TeamName) -> Result<Team> {
+        match self.teams.get(name) {
+            Some((_, team)) => Ok(team.clone()),
+            None => bail!("no team {name}"),
+        }
+    }
+
+    fn save(&mut self, team: &Team) -> Result<()> {
+        if self.fail_save {
+            bail!("disk full");
+        }
+        match self.teams.get_mut(team.name()) {
+            Some((_, stored)) => *stored = team.clone(),
+            None => bail!("no team {}", team.name()),
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct FakeGit {
+    pub repos: RefCell<BTreeMap<PathBuf, String>>,
+    pub log: RefCell<Vec<String>>,
+    pub offline: bool,
+}
+
+impl FakeGit {
+    fn note(&self, entry: String) {
+        self.log.borrow_mut().push(entry);
+    }
+}
+
+impl Git for FakeGit {
+    fn is_repository(&self, path: &Path) -> bool {
+        self.repos.borrow().contains_key(path)
+    }
+
+    fn clone_repository(&self, url: &str, dest: &Path, branch: Option<&Branch>) -> Result<()> {
+        let branch = branch.map_or("main", Branch::as_str);
+        self.repos
+            .borrow_mut()
+            .insert(dest.to_owned(), branch.to_owned());
+        self.note(format!("clone {url} {}", dest.display()));
+        Ok(())
+    }
+
+    fn current_branch(&self, repo: &Path) -> Result<Branch> {
+        match self.repos.borrow().get(repo) {
+            Some(branch) => Ok(Branch::new(branch)?),
+            None => bail!("not a repository"),
+        }
+    }
+
+    fn fetch(&self, repo: &Path) -> Result<()> {
+        if self.offline {
+            bail!("could not resolve host");
+        }
+        self.note(format!("fetch {}", repo.display()));
+        Ok(())
+    }
+
+    fn add_worktree(&self, _base: &Path, dest: &Path, branch: &Branch, start: &str) -> Result<()> {
+        self.note(format!("add {} {branch} {start}", dest.display()));
+        Ok(())
+    }
+
+    fn remove_worktree(&self, _base: &Path, dest: &Path, force: bool) -> Result<()> {
+        self.note(format!("remove {} {force}", dest.display()));
+        Ok(())
+    }
+
+    fn protect(&self, dir: &Path) -> Result<()> {
+        self.note(format!("protect {}", dir.display()));
+        Ok(())
+    }
+}

@@ -66,6 +66,14 @@ impl TeamStore for FsTeamStore {
         Ok(root)
     }
 
+    fn save(&mut self, team: &Team) -> Result<()> {
+        let root = self
+            .registry
+            .root(team.name())
+            .with_context(|| format!("no team {}", team.name()))?;
+        save_team(&root, team)
+    }
+
     fn load(&self, name: &TeamName) -> Result<Team> {
         let root = self
             .registry

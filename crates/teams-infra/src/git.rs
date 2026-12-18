@@ -1,0 +1,279 @@
+use std::ffi::OsStr;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use anyhow::{Context, Result, bail};
+use teams_application::Git;
+use teams_domain::Branch;
+
+pub struct GitCli;
+
+impl GitCli {
+    fn run<I, S>(&self, dir: Option<&Path>, args: I) -> Result<String>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let args: Vec<_> = args.into_iter().map(|a| a.as_ref().to_owned()).collect();
+        let mut cmd = Command::new("git");
+        if let Some(dir) = dir {
+            cmd.arg("-C").arg(dir);
+        }
+        cmd.args(&args)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let shown = args
+            .iter()
+            .map(|a| a.to_string_lossy())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let output = cmd
+            .output()
+            .with_context(|| format!("run git {shown}; is git installed?"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            bail!("git {shown}: {}", stderr.trim());
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    }
+
+    fn has_ref(&self, repo: &Path, name: &str) -> bool {
+        self.run(Some(repo), ["rev-parse", "--verify", "--quiet", name])
+            .is_ok()
+    }
+}
+
+impl Git for GitCli {
+    fn is_repository(&self, path: &Path) -> bool {
+        path.join(".git").exists()
+    }
+
+    fn clone_repository(&self, url: &str, dest: &Path, branch: Option<&Branch>) -> Result<()> {
+        let mut args = vec![OsStr::new("clone").to_owned()];
+        if let Some(branch) = branch {
+            args.push("--branch".into());
+            args.push(branch.as_str().into());
+        }
+        args.push("--".into());
+        args.push(url.into());
+        args.push(dest.as_os_str().to_owned());
+        self.run(None, args).map(drop)
+    }
+
+    fn current_branch(&self, repo: &Path) -> Result<Branch> {
+        let name = self.run(Some(repo), ["rev-parse", "--abbrev-ref", "HEAD"])?;
+        Ok(Branch::new(&name)?)
+    }
+
+    fn fetch(&self, repo: &Path) -> Result<()> {
+        self.run(Some(repo), ["fetch", "--prune", "origin"])
+            .map(drop)
+    }
+
+    fn add_worktree(&self, base: &Path, dest: &Path, branch: &Branch, start: &str) -> Result<()> {
+        let dest = dest.as_os_str();
+        let branch = branch.as_str();
+        let remote = format!("origin/{branch}");
+        if self.has_ref(base, &format!("refs/heads/{branch}")) {
+            self.run(
+                Some(base),
+                [
+                    OsStr::new("worktree"),
+                    "add".as_ref(),
+                    dest,
+                    branch.as_ref(),
+                ],
+            )
+        } else if self.has_ref(base, &format!("refs/remotes/{remote}")) {
+            self.run(
+                Some(base),
+                [
+                    OsStr::new("worktree"),
+                    "add".as_ref(),
+                    "--track".as_ref(),
+                    "-b".as_ref(),
+                    branch.as_ref(),
+                    dest,
+                    remote.as_ref(),
+                ],
+            )
+        } else {
+            self.run(
+                Some(base),
+                [
+                    OsStr::new("worktree"),
+                    "add".as_ref(),
+                    "--no-track".as_ref(),
+                    "-b".as_ref(),
+                    branch.as_ref(),
+                    dest,
+                    start.as_ref(),
+                ],
+            )
+        }
+        .map(drop)
+    }
+
+    fn remove_worktree(&self, base: &Path, dest: &Path, force: bool) -> Result<()> {
+        let mut args = vec![OsStr::new("worktree"), "remove".as_ref()];
+        if force {
+            args.push("--force".as_ref());
+        }
+        args.push(dest.as_os_str());
+        self.run(Some(base), args)?;
+        self.run(Some(base), ["worktree", "prune"]).map(drop)
+    }
+
+    fn protect(&self, dir: &Path) -> Result<()> {
+        for entry in std::fs::read_dir(dir).with_context(|| format!("read {}", dir.display()))? {
+            let entry = entry?;
+            let path = entry.path();
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                if entry.file_name() != ".git" {
+                    self.protect(&path)?;
+                }
+            } else if kind.is_file() {
+                let mut permissions = entry.metadata()?.permissions();
+                permissions.set_readonly(true);
+                std::fs::set_permissions(&path, permissions)
+                    .with_context(|| format!("protect {}", path.display()))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    struct Sandbox(PathBuf);
+
+    impl Drop for Sandbox {
+        fn drop(&mut self) {
+            unprotect(&self.0);
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn unprotect(dir: &Path) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                unprotect(&path);
+            } else if let Ok(meta) = entry.metadata() {
+                let mut permissions = meta.permissions();
+                #[allow(clippy::permissions_set_readonly_false)]
+                permissions.set_readonly(false);
+                let _ = std::fs::set_permissions(&path, permissions);
+            }
+        }
+    }
+
+    fn origin(name: &str) -> Sandbox {
+        let dir = std::env::temp_dir().join(format!("argus-git-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let src = dir.join("origin");
+        std::fs::create_dir_all(&src).unwrap();
+        let git = GitCli;
+        git.run(Some(&src), ["init", "-q", "-b", "develop"])
+            .unwrap();
+        std::fs::write(src.join("readme.md"), "hello\n").unwrap();
+        git.run(Some(&src), ["add", "."]).unwrap();
+        git.run(
+            Some(&src),
+            [
+                "-c",
+                "user.name=argus",
+                "-c",
+                "user.email=argus@example.com",
+                "commit",
+                "-q",
+                "-m",
+                "init",
+            ],
+        )
+        .unwrap();
+        git.run(Some(&src), ["branch", "feature/existing"]).unwrap();
+        Sandbox(dir)
+    }
+
+    #[test]
+    fn clone_protect_and_worktrees_round_trip() {
+        let sandbox = origin("flow");
+        let git = GitCli;
+        let url = sandbox.0.join("origin");
+        let base = sandbox.0.join("repositories").join("app");
+        git.clone_repository(&url.to_string_lossy(), &base, None)
+            .unwrap();
+        assert!(git.is_repository(&base));
+        assert_eq!(git.current_branch(&base).unwrap().as_str(), "develop");
+        git.protect(&base).unwrap();
+        assert!(
+            std::fs::metadata(base.join("readme.md"))
+                .unwrap()
+                .permissions()
+                .readonly()
+        );
+        git.fetch(&base).unwrap();
+
+        let fresh = sandbox.0.join("worktrees").join("new");
+        git.add_worktree(
+            &base,
+            &fresh,
+            &Branch::new("feature/new").unwrap(),
+            "origin/develop",
+        )
+        .unwrap();
+        assert!(fresh.join("readme.md").is_file());
+        assert_eq!(git.current_branch(&fresh).unwrap().as_str(), "feature/new");
+        let upstream = git.run(Some(&fresh), ["rev-parse", "--abbrev-ref", "@{upstream}"]);
+        assert!(upstream.is_err(), "a new branch must not track develop");
+
+        let existing = sandbox.0.join("worktrees").join("existing");
+        git.add_worktree(
+            &base,
+            &existing,
+            &Branch::new("feature/existing").unwrap(),
+            "origin/develop",
+        )
+        .unwrap();
+        let upstream = git
+            .run(
+                Some(&existing),
+                ["rev-parse", "--abbrev-ref", "@{upstream}"],
+            )
+            .unwrap();
+        assert_eq!(upstream, "origin/feature/existing");
+
+        std::fs::write(fresh.join("dirty.txt"), "x").unwrap();
+        assert!(git.remove_worktree(&base, &fresh, false).is_err());
+        git.remove_worktree(&base, &fresh, true).unwrap();
+        assert!(!fresh.exists());
+    }
+
+    #[test]
+    fn failures_carry_git_stderr() {
+        let sandbox = origin("fail");
+        let err = GitCli
+            .clone_repository(
+                &sandbox.0.join("missing").to_string_lossy(),
+                &sandbox.0.join("x"),
+                None,
+            )
+            .unwrap_err();
+        assert!(err.to_string().starts_with("git clone"), "{err}");
+    }
+}

@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
 use render::GridCell;
 use teams_application::{CreateTeam, TeamSummary, create_team, list_teams, switch_team};
 use teams_infra::FsTeamStore;
@@ -215,58 +215,4 @@ impl App {
         }
         self.update_title();
     }
-}
-
-pub(crate) fn run_cli(home: &Path, args: &[String]) -> Result<()> {
-    let mut store = FsTeamStore::open(home)?;
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    match args[..] {
-        ["list"] => {
-            let teams = list_teams(&store)?;
-            if teams.is_empty() {
-                println!("No teams yet. Create one with: argus team new <name>");
-            }
-            for team in teams {
-                let mark = if team.active { '*' } else { ' ' };
-                println!("{mark} {}  {}", team.name, team.root.display());
-            }
-        }
-        ["use", name] => {
-            let team = switch_team(&mut store, name)?;
-            println!("Active team: {} ({})", team.name, team.root.display());
-        }
-        ["new", name, ref rest @ ..] => {
-            let mut root = None;
-            let mut template = None;
-            let mut rest = rest.iter();
-            while let Some(flag) = rest.next() {
-                let value = rest
-                    .next()
-                    .with_context(|| format!("{flag} needs a value"))?;
-                match *flag {
-                    "--root" => root = Some(PathBuf::from(value)),
-                    "--template" => template = Some(*value),
-                    _ => bail!("unknown option {flag}"),
-                }
-            }
-            let created = create_team(
-                &mut store,
-                CreateTeam {
-                    name,
-                    root: root.as_deref(),
-                    template,
-                },
-            )?;
-            println!(
-                "Created team {} at {}{}",
-                created.team.name,
-                created.team.root.display(),
-                if created.team.active { " (active)" } else { "" }
-            );
-        }
-        _ => bail!(
-            "usage: argus team list | argus team use <name> | argus team new <name> [--root <dir>] [--template <path template>]"
-        ),
-    }
-    Ok(())
 }

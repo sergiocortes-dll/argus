@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod bench;
+mod cli;
 mod clipboard;
 mod config;
 mod frame;
@@ -897,9 +898,9 @@ fn main() -> Result<()> {
         attach_console();
     }
     let args = Args::parse()?;
-    if let Some(team_args) = &args.team {
+    if let Some(command) = &args.command {
         let home = config::dir().ok_or_else(|| anyhow::anyhow!("no home folder"))?;
-        return teams::run_cli(&home, team_args);
+        return cli::run(&home, command);
     }
     diag::start();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
@@ -972,7 +973,7 @@ fn main() -> Result<()> {
 
 #[derive(Default)]
 struct Args {
-    team: Option<Vec<String>>,
+    command: Option<Vec<String>>,
     bench: bool,
     script: Option<PathBuf>,
     out: Option<PathBuf>,
@@ -982,12 +983,12 @@ impl Args {
     fn parse() -> Result<Self> {
         let mut args = Self::default();
         let mut it = std::env::args_os().skip(1).peekable();
-        if it.peek().and_then(|a| a.to_str()) == Some("team") {
-            args.team = Some(
-                it.skip(1)
-                    .map(|a| a.to_string_lossy().into_owned())
-                    .collect(),
-            );
+        if it
+            .peek()
+            .and_then(|a| a.to_str())
+            .is_some_and(|a| cli::COMMANDS.contains(&a))
+        {
+            args.command = Some(it.map(|a| a.to_string_lossy().into_owned()).collect());
             return Ok(args);
         }
         while let Some(arg) = it.next() {
