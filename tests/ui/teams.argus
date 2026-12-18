@@ -10,7 +10,8 @@ wait-for teams\tekus>
 expect-focused teams\tekus>
 expect-not Teams ›
 shot created
-team-new personal
+cli team new personal
+cli team use personal
 key ctrl+shift+o
 expect ● personal
 expect tekus

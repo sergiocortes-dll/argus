@@ -52,6 +52,7 @@ ansi = [
 # paste = "ctrl+shift+v"
 # search = "ctrl+shift+f"
 # teams = "ctrl+shift+o"
+# work = "ctrl+shift+k"
 
 [gpu]
 # Vulkan drivers Argus may load, e.g. "*amd*" to keep a hybrid laptop's

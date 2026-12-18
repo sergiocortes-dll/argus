@@ -1,0 +1,26 @@
+wait-for PS C:\
+key ctrl+shift+k
+expect no active team
+key escape
+cli team new work
+cli repo add . --name argus
+cli task new TSK-1 Fix search --type fix
+cli task new TSK-2 Later --type feature
+cli worktree new TSK-1 argus
+key ctrl+shift+k
+expect TSK-1  fix  Fix search
+expect ↳ argus  fix/TSK-1-fix-search
+shot panel
+type later
+key enter
+expect TSK-2 has no worktree
+key backspace
+key backspace
+key backspace
+key backspace
+key backspace
+type fix
+key enter
+wait-for fix-TSK-1-fix-search>
+expect-focused worktrees\argus\fix-TSK-1-fix-search>
+shot opened

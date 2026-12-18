@@ -23,6 +23,6 @@ One command per line; `#` starts a comment line.
 | `expect-focused <text>` | The focused pane contains the text. |
 | `clipboard <text>`, `expect-clipboard <text>` | Sets or checks the in-memory clipboard. |
 | `expect-opened <uri>` | A link with that URI was opened. |
-| `team-new <name>` | Creates a team and makes it active. Script mode keeps teams in `<out>/home`, fresh each run. |
+| `cli <args>` | Runs `argus <args>` (`team`, `repo`, `task`, `worktree`) on the script's teams, kept in `<out>/home` and fresh each run. Arguments split on spaces. |
 
 Typed commands echo, so wait for output the command line does not contain, e.g. `echo ("argus-" + 2)` and `wait-for argus-2`.

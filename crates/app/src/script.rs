@@ -38,7 +38,7 @@ enum Step {
     SetClipboard(String),
     ExpectClipboard(String),
     ExpectOpened(String),
-    TeamNew(String),
+    Cli(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -159,7 +159,7 @@ fn parse_step(cmd: &str, arg: &str) -> Result<Step> {
         "clipboard" => Step::SetClipboard(arg.to_owned()),
         "expect-clipboard" => Step::ExpectClipboard(arg.to_owned()),
         "expect-opened" => Step::ExpectOpened(text()?),
-        "team-new" => Step::TeamNew(text()?),
+        "cli" => Step::Cli(text()?),
         _ => bail!("unknown command {cmd:?}"),
     })
 }
@@ -426,11 +426,15 @@ impl App {
                     bail!("clipboard is {actual:?}, expected {text:?}");
                 }
             }
-            Step::TeamNew(name) => {
-                let Some(teams) = &mut self.teams else {
+            Step::Cli(line) => {
+                let Some(home) = self.teams_home.clone() else {
                     bail!("teams are unavailable");
                 };
-                teams.create(&name)?;
+                let args: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
+                crate::cli::run(&home, &args)?;
+                if let Some(teams) = &mut self.teams {
+                    teams.reload()?;
+                }
                 self.relayout();
             }
             Step::ExpectOpened(uri) => {

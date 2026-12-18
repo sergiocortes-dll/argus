@@ -9,6 +9,7 @@ mod ime;
 mod layout;
 mod links;
 mod pane;
+mod panel;
 mod placement;
 mod pointer;
 mod script;
@@ -97,7 +98,7 @@ struct App {
     preedit: Option<ime::Preedit>,
     teams: Option<teams::Teams>,
     teams_home: Option<PathBuf>,
-    picker: Option<teams::Picker>,
+    panel: Option<panel::Panel>,
     ime_area: Option<[u32; 4]>,
     placement: Option<placement::Placement>,
     // Read after the event batch: Windows reports a move before the maximized state.
@@ -174,7 +175,7 @@ impl App {
             preedit: None,
             teams: None,
             teams_home: None,
-            picker: None,
+            panel: None,
             ime_area: None,
             placement: placement_path.as_deref().and_then(placement::load),
             placement_path,
@@ -207,8 +208,8 @@ impl App {
             },
             _ => return,
         };
-        if self.picker.is_some() {
-            self.picker_key(&key);
+        if self.panel.is_some() {
+            self.panel_key(&key);
             return;
         }
         if self.search.is_some() && self.search_key(&key) {
@@ -288,7 +289,11 @@ impl App {
                 false
             }
             Action::Teams => {
-                self.open_picker();
+                self.open_teams_panel();
+                false
+            }
+            Action::Work => {
+                self.open_work_panel();
                 false
             }
             Action::Search => {
@@ -303,6 +308,11 @@ impl App {
     }
 
     fn spawn_pane(&mut self) -> Option<(PaneId, Pane)> {
+        let cwd = self.team_cwd();
+        self.spawn_pane_in(cwd)
+    }
+
+    fn spawn_pane_in(&mut self, cwd: Option<PathBuf>) -> Option<(PaneId, Pane)> {
         let size = match self
             .workspace
             .focused()
@@ -313,7 +323,7 @@ impl App {
         };
         let id = self.workspace.reserve_id();
         let mut shell = self.settings.shell.clone();
-        if let Some(cwd) = self.team_cwd() {
+        if let Some(cwd) = cwd {
             shell = shell.cwd(cwd);
         }
         let pane = Pane::spawn(id, size, &shell, &self.settings.palette, self.proxy.clone());
@@ -336,7 +346,12 @@ impl App {
     }
 
     fn new_tab(&mut self) -> bool {
-        let Some((id, pane)) = self.spawn_pane() else {
+        let cwd = self.team_cwd();
+        self.new_tab_in(cwd)
+    }
+
+    fn new_tab_in(&mut self, cwd: Option<PathBuf>) -> bool {
+        let Some((id, pane)) = self.spawn_pane_in(cwd) else {
             return false;
         };
         self.workspace.add_tab(id, pane);
@@ -541,9 +556,9 @@ impl App {
                 bar.draw(&mut next.cells[start..start + screen.cols]);
             }
             if focused == Some(*id)
-                && let Some(picker) = &self.picker
+                && let Some(panel) = &self.panel
             {
-                picker.draw(&mut next.cells[start..], screen.cols, screen.rows);
+                panel.draw(&mut next.cells[start..], screen.cols, screen.rows);
             }
             if focused == Some(*id)
                 && let Some((row, col)) = screen.cursor

@@ -1,19 +1,17 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
-use render::GridCell;
-use teams_application::{CreateTeam, TeamSummary, create_team, list_teams, switch_team};
+use anyhow::{Context, Result};
+use teams_application::{
+    CreateTeam, TeamStore, TeamSummary, create_team, list_teams, switch_team, worktree_dir,
+};
+use teams_domain::{TaskStatus, Team};
 use teams_infra::FsTeamStore;
-use terminal_infra::{Key, NamedKey};
 
 use crate::App;
-use crate::view::{ACTIVE_BG, ACTIVE_FG, TAB_BG, TAB_FG, cell};
-
-const WIDTH: usize = 64;
-const MAX_ROWS: usize = 8;
-const ERROR_FG: [u8; 3] = [0xe0, 0x6c, 0x75];
+use crate::panel::{Entry, Panel, Pick};
 
 pub(crate) struct Teams {
+    home: PathBuf,
     store: FsTeamStore,
     pub active: Option<TeamSummary>,
 }
@@ -22,11 +20,20 @@ impl Teams {
     pub(crate) fn open(home: &Path) -> Result<Self> {
         let store = FsTeamStore::open(home)?;
         let active = list_teams(&store)?.into_iter().find(|t| t.active);
-        Ok(Self { store, active })
+        Ok(Self {
+            home: home.to_owned(),
+            store,
+            active,
+        })
     }
 
-    pub(crate) fn create(&mut self, name: &str) -> Result<TeamSummary> {
-        let created = create_team(
+    pub(crate) fn reload(&mut self) -> Result<()> {
+        *self = Self::open(&self.home)?;
+        Ok(())
+    }
+
+    fn create(&mut self, name: &str) -> Result<()> {
+        create_team(
             &mut self.store,
             CreateTeam {
                 name,
@@ -34,104 +41,54 @@ impl Teams {
                 template: None,
             },
         )?;
-        self.switch(name)?;
-        Ok(created.team)
+        self.switch(name)
     }
 
     fn switch(&mut self, name: &str) -> Result<()> {
         self.active = Some(switch_team(&mut self.store, name)?);
         Ok(())
     }
+
+    fn active_team(&self) -> Result<(PathBuf, Team)> {
+        let active = self
+            .active
+            .as_ref()
+            .context("no active team; pick one with the teams panel")?;
+        Ok((active.root.clone(), self.store.load(&active.name)?))
+    }
 }
 
-enum Choice {
-    Team(String),
-    Create(String),
-}
-
-pub(crate) struct Picker {
-    teams: Vec<TeamSummary>,
-    filter: String,
-    selected: usize,
-    error: Option<String>,
-}
-
-impl Picker {
-    fn choices(&self) -> Vec<Choice> {
-        let filter = self.filter.trim().to_lowercase();
-        let mut choices: Vec<Choice> = self
-            .teams
+fn work_entries(root: &Path, team: &Team) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    for task in team.tasks().iter().filter(|t| t.status == TaskStatus::Open) {
+        let worktrees: Vec<_> = team
+            .worktrees()
             .iter()
-            .filter(|t| t.name.as_str().contains(&filter))
-            .map(|t| Choice::Team(t.name.to_string()))
+            .filter(|w| w.task == task.id)
             .collect();
-        if !filter.is_empty() && !self.teams.iter().any(|t| t.name.as_str() == filter) {
-            choices.push(Choice::Create(filter));
-        }
-        choices
-    }
-
-    fn label(&self, choice: &Choice) -> String {
-        match choice {
-            Choice::Team(name) => {
-                let team = self.teams.iter().find(|t| t.name.as_str() == name);
-                let mark = if team.is_some_and(|t| t.active) {
-                    '●'
-                } else {
-                    ' '
-                };
-                let root = team
-                    .map(|t| t.root.display().to_string())
-                    .unwrap_or_default();
-                format!(" {mark} {name}  {root}")
-            }
-            Choice::Create(name) => format!(" + create team {name}"),
-        }
-    }
-
-    pub(crate) fn draw(&self, cells: &mut [GridCell], cols: usize, rows: usize) {
-        let choices = self.choices();
-        let mut lines: Vec<(String, [u8; 3], [u8; 3], bool)> = vec![(
-            format!(" Teams › {}▏", self.filter),
-            ACTIVE_FG,
-            TAB_BG,
-            true,
-        )];
-        if choices.is_empty() {
-            lines.push((
-                " No teams yet: type a name and press Enter".into(),
-                TAB_FG,
-                TAB_BG,
-                false,
-            ));
-        }
-        let first = self.selected.saturating_sub(MAX_ROWS - 1);
-        for (index, choice) in choices.iter().enumerate().skip(first).take(MAX_ROWS) {
-            let (fg, bg) = if index == self.selected {
-                (ACTIVE_FG, ACTIVE_BG)
-            } else {
-                (TAB_FG, TAB_BG)
-            };
-            lines.push((self.label(choice), fg, bg, false));
-        }
-        if let Some(error) = &self.error {
-            lines.push((format!(" {error}"), ERROR_FG, TAB_BG, false));
-        }
-        let width = WIDTH.min(cols.saturating_sub(2)).max(1).min(cols);
-        let left = (cols - width) / 2;
-        let top = rows.saturating_sub(lines.len()) / 3;
-        for (offset, (text, fg, bg, bold)) in lines.iter().enumerate() {
-            let row = top + offset;
-            if row >= rows {
-                break;
-            }
-            let line = &mut cells[row * cols + left..row * cols + left + width];
-            line.fill(cell(' ', *fg, *bg, *bold));
-            for (slot, ch) in line.iter_mut().zip(text.chars()) {
-                *slot = cell(ch, *fg, *bg, *bold);
-            }
+        let pick = match worktrees[..] {
+            [only] => Pick::Open(worktree_dir(root, &only.path)),
+            [] => Pick::Explain(format!(
+                "{} has no worktree: argus worktree new {} <repo>",
+                task.id, task.id
+            )),
+            _ => Pick::Explain(format!("pick one of the worktrees of {}", task.id)),
+        };
+        let label = format!(" {}  {}  {}", task.id, task.kind, task.title);
+        entries.push(Entry {
+            search: label.clone(),
+            label,
+            pick,
+        });
+        for w in worktrees {
+            entries.push(Entry {
+                label: format!("     ↳ {}  {}", w.repo, w.branch),
+                search: format!("{} {} {}", task.id, w.repo, w.branch),
+                pick: Pick::Open(worktree_dir(root, &w.path)),
+            });
         }
     }
+    entries
 }
 
 impl App {
@@ -140,79 +97,116 @@ impl App {
         root.is_dir().then(|| root.clone())
     }
 
-    pub(crate) fn open_picker(&mut self) {
-        let mut picker = Picker {
-            teams: Vec::new(),
-            filter: String::new(),
-            selected: 0,
-            error: None,
-        };
+    pub(crate) fn open_teams_panel(&mut self) {
+        let mut panel = Panel::new("Teams", "No teams yet: type a name and press Enter");
+        panel.creates_teams = true;
         match &self.teams {
             Some(teams) => match list_teams(&teams.store) {
                 Ok(list) => {
-                    picker.selected = list.iter().position(|t| t.active).unwrap_or(0);
-                    picker.teams = list;
+                    panel.selected = list.iter().position(|t| t.active).unwrap_or(0);
+                    panel.entries = list
+                        .into_iter()
+                        .map(|t| {
+                            let mark = if t.active { '●' } else { ' ' };
+                            Entry {
+                                label: format!(" {mark} {}  {}", t.name, t.root.display()),
+                                search: t.name.to_string(),
+                                pick: Pick::Team(t.name.to_string()),
+                            }
+                        })
+                        .collect();
                 }
-                Err(e) => picker.error = Some(format!("{e:#}")),
+                Err(e) => panel.error = Some(format!("{e:#}")),
             },
-            None => picker.error = Some("teams are unavailable; see the log".into()),
+            None => panel.error = Some("teams are unavailable; see the log".into()),
         }
-        self.picker = Some(picker);
+        self.panel = Some(panel);
         self.pacer.mark_dirty();
     }
 
-    pub(crate) fn picker_key(&mut self, key: &Key<'_>) {
-        let Some(picker) = &mut self.picker else {
-            return;
-        };
-        let plain = !self.mods.ctrl && !self.mods.alt && !self.logo;
-        let count = picker.choices().len();
-        match key {
-            Key::Named(NamedKey::Escape) => self.picker = None,
-            Key::Named(NamedKey::Enter) => self.pick(),
-            Key::Named(NamedKey::Up) => picker.selected = picker.selected.saturating_sub(1),
-            Key::Named(NamedKey::Down) => {
-                picker.selected = (picker.selected + 1).min(count.saturating_sub(1));
-            }
-            Key::Named(NamedKey::Backspace) => {
-                picker.filter.pop();
-                picker.selected = 0;
-            }
-            Key::Char {
-                text: Some(text), ..
-            } if plain => self.picker_type(text),
-            _ => {}
+    pub(crate) fn open_work_panel(&mut self) {
+        let mut panel = Panel::new(
+            "Work",
+            "No open tasks: argus task new <id> <title> --type <type>",
+        );
+        match self.teams.as_ref().map(Teams::active_team) {
+            Some(Ok((root, team))) => panel.entries = work_entries(&root, &team),
+            Some(Err(e)) => panel.error = Some(format!("{e:#}")),
+            None => panel.error = Some("teams are unavailable; see the log".into()),
         }
+        self.panel = Some(panel);
         self.pacer.mark_dirty();
     }
 
-    pub(crate) fn picker_type(&mut self, text: &str) {
-        if let Some(picker) = &mut self.picker {
-            picker
-                .filter
-                .extend(text.chars().filter(|c| !c.is_control()));
-            picker.selected = 0;
-            self.pacer.mark_dirty();
-        }
-    }
-
-    fn pick(&mut self) {
-        let (Some(picker), Some(teams)) = (&mut self.picker, &mut self.teams) else {
-            return;
+    pub(crate) fn pick(&mut self, pick: Pick) {
+        let result = match pick {
+            Pick::Explain(text) => return self.panel_error(text),
+            Pick::Open(dir) => {
+                if !dir.is_dir() {
+                    return self.panel_error(format!("{} does not exist", dir.display()));
+                }
+                self.panel = None;
+                if self.new_tab_in(Some(dir)) {
+                    self.relayout();
+                }
+                self.update_title();
+                return;
+            }
+            Pick::Team(name) => self.teams.as_mut().map(|t| t.switch(&name)),
+            Pick::CreateTeam(name) => self.teams.as_mut().map(|t| t.create(&name)),
         };
-        let result = match picker.choices().into_iter().nth(picker.selected) {
-            Some(Choice::Team(name)) => teams.switch(&name),
-            Some(Choice::Create(name)) => teams.create(&name).map(|_| ()),
-            None => return,
-        };
-        if let Err(e) = result {
-            picker.error = Some(format!("{e:#}"));
-            return;
+        if let Some(Err(e)) = result {
+            return self.panel_error(format!("{e:#}"));
         }
-        self.picker = None;
-        if self.new_tab() {
+        self.panel = None;
+        let cwd = self.team_cwd();
+        if self.new_tab_in(cwd) {
             self.relayout();
         }
         self.update_title();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use teams_domain::{
+        Branch, RepoName, Repository, Task, TaskId, TaskKind, TeamName, WorktreeTemplate,
+    };
+
+    use super::*;
+
+    #[test]
+    fn work_lists_open_tasks_with_their_worktrees() {
+        let mut team = Team::create(TeamName::new("t").unwrap(), WorktreeTemplate::default());
+        team.add_repository(Repository {
+            name: RepoName::new("app").unwrap(),
+            url: "u".into(),
+            base_branch: Branch::new("main").unwrap(),
+        })
+        .unwrap();
+        for id in ["T-1", "T-2", "T-3"] {
+            team.open_task(Task::new(
+                TaskId::new(id).unwrap(),
+                "Do it",
+                TaskKind::new("fix").unwrap(),
+                None,
+            ))
+            .unwrap();
+        }
+        team.create_worktree(
+            &TaskId::new("T-1").unwrap(),
+            &RepoName::new("app").unwrap(),
+            Branch::new("fix/T-1").unwrap(),
+        )
+        .unwrap();
+        team.close_task(&TaskId::new("T-3").unwrap()).unwrap();
+        let root = Path::new("/r");
+        let entries = work_entries(root, &team);
+        assert_eq!(entries.len(), 3);
+        let dir = root.join("worktrees").join("app").join("fix-T-1-do-it");
+        assert_eq!(entries[0].pick, Pick::Open(dir.clone()));
+        assert_eq!(entries[1].pick, Pick::Open(dir));
+        assert!(entries[1].label.contains("fix/T-1"));
+        assert!(matches!(entries[2].pick, Pick::Explain(_)));
     }
 }

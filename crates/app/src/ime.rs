@@ -68,8 +68,8 @@ impl App {
     }
 
     fn type_text(&mut self, text: &str) {
-        if self.picker.is_some() {
-            self.picker_type(text);
+        if self.panel.is_some() {
+            self.panel_type(text);
             return;
         }
         if self.search.is_some() {

@@ -17,6 +17,7 @@ pub(crate) enum Action {
     Paste,
     Search,
     Teams,
+    Work,
 }
 
 const ACTIONS: &[(&str, Action)] = &[
@@ -35,6 +36,7 @@ const ACTIONS: &[(&str, Action)] = &[
     ("paste", Action::Paste),
     ("search", Action::Search),
     ("teams", Action::Teams),
+    ("work", Action::Work),
 ];
 
 #[cfg(not(target_os = "macos"))]
@@ -54,6 +56,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("paste", "ctrl+shift+v"),
     ("search", "ctrl+shift+f"),
     ("teams", "ctrl+shift+o"),
+    ("work", "ctrl+shift+k"),
 ];
 
 #[cfg(target_os = "macos")]
@@ -73,6 +76,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("paste", "cmd+v"),
     ("search", "cmd+f"),
     ("teams", "cmd+shift+o"),
+    ("work", "cmd+shift+k"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
