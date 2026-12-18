@@ -24,6 +24,9 @@ toml.workspace = true
 notify.workspace = true
 unicode-width.workspace = true
 png.workspace = true
+teams-domain.workspace = true
+teams-application.workspace = true
+teams-infra.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

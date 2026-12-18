@@ -68,6 +68,10 @@ impl App {
     }
 
     fn type_text(&mut self, text: &str) {
+        if self.picker.is_some() {
+            self.picker_type(text);
+            return;
+        }
         if self.search.is_some() {
             self.search_type(text);
             return;

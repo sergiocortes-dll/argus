@@ -127,7 +127,7 @@ mod tests {
         let home = home("create");
         let mut store = FsTeamStore::open(&home).unwrap();
         let root = create(&mut store, "tekus", None).unwrap();
-        assert_eq!(root, home.join("teams/tekus"));
+        assert_eq!(root, home.join("teams").join("tekus"));
         for folder in FOLDERS {
             assert!(root.join(folder).is_dir(), "{folder}");
         }

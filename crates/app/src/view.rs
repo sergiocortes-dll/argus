@@ -3,7 +3,7 @@ use render::{CellSize, GridCell, Quad};
 use crate::layout::{Area, Axis};
 
 pub(crate) const TAB_FG: [u8; 3] = [0x8a, 0x93, 0xa3];
-const TAB_BG: [u8; 3] = [0x1a, 0x1f, 0x27];
+pub(crate) const TAB_BG: [u8; 3] = [0x1a, 0x1f, 0x27];
 pub(crate) const ACTIVE_FG: [u8; 3] = [0xea, 0xea, 0xea];
 pub(crate) const ACTIVE_BG: [u8; 3] = [0x2a, 0x3f, 0x5c];
 const DIVIDER: [u8; 3] = [0x2a, 0x2f, 0x38];
@@ -26,37 +26,51 @@ impl Metrics {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct WindowLayout {
+    pub bar: Option<Area>,
+    pub status: Option<Area>,
+    pub content: Area,
+}
+
 pub(crate) fn split_window(
     width: u32,
     height: u32,
     tabs: usize,
+    status: bool,
     m: Metrics,
-) -> (Option<Area>, Area) {
+) -> WindowLayout {
     let (w, h) = (width as f32, height as f32);
     let inner_w = (w - 2.0 * m.pad).max(0.0);
-    if tabs < 2 {
-        let content = Area {
-            x: m.pad,
-            y: m.pad,
-            w: inner_w,
-            h: (h - 2.0 * m.pad).max(0.0),
-        };
-        return (None, content);
-    }
-    let bar = Area {
+    let row = |y| Area {
         x: m.pad,
-        y: m.pad,
+        y,
         w: inner_w,
         h: m.cell.height,
     };
-    let top = bar.y + bar.h + m.pad;
-    let content = Area {
-        x: m.pad,
-        y: top,
-        w: inner_w,
-        h: (h - top - m.pad).max(0.0),
-    };
-    (Some(bar), content)
+    let mut top = m.pad;
+    let bar = (tabs >= 2).then(|| {
+        let bar = row(top);
+        top += m.cell.height + m.pad;
+        bar
+    });
+    let mut bottom = h - m.pad;
+    let status = status.then(|| {
+        bottom -= m.cell.height;
+        let status = row(bottom);
+        bottom -= m.pad;
+        status
+    });
+    WindowLayout {
+        bar,
+        status,
+        content: Area {
+            x: m.pad,
+            y: top,
+            w: inner_w,
+            h: (bottom - top).max(0.0),
+        },
+    }
 }
 
 pub(crate) fn grid_size(area: Area, cell: CellSize) -> (usize, usize) {
@@ -127,6 +141,26 @@ fn truncate(label: &str) -> String {
     short
 }
 
+pub(crate) fn status_bar(
+    team: &str,
+    detail: &str,
+    cols: usize,
+    background: [u8; 3],
+    out: &mut Vec<GridCell>,
+) {
+    let mut cells: Vec<GridCell> = format!(" {team} ")
+        .chars()
+        .map(|ch| cell(ch, ACTIVE_FG, ACTIVE_BG, true))
+        .chain(
+            format!("  {detail}")
+                .chars()
+                .map(|ch| cell(ch, TAB_FG, background, false)),
+        )
+        .collect();
+    cells.resize(cols, cell(' ', TAB_FG, background, false));
+    out.extend(cells);
+}
+
 pub(crate) fn cell(ch: char, fg: [u8; 3], bg: [u8; 3], bold: bool) -> GridCell {
     GridCell {
         ch,
@@ -151,10 +185,10 @@ mod tests {
     #[test]
     fn tab_bar_appears_with_a_second_tab() {
         let m = Metrics::new(CELL, 1.0);
-        let (bar, content) = split_window(400, 300, 1, m);
-        assert!(bar.is_none());
+        let layout = split_window(400, 300, 1, false, m);
+        assert!(layout.bar.is_none() && layout.status.is_none());
         assert_eq!(
-            content,
+            layout.content,
             Area {
                 x: 8.0,
                 y: 8.0,
@@ -162,10 +196,26 @@ mod tests {
                 h: 284.0
             }
         );
-        let (bar, content) = split_window(400, 300, 2, m);
-        assert_eq!(bar.unwrap().h, 20.0);
-        assert_eq!(content.y, 36.0);
-        assert_eq!(content.h, 256.0);
+        let layout = split_window(400, 300, 2, false, m);
+        assert_eq!(layout.bar.unwrap().h, 20.0);
+        assert_eq!(layout.content.y, 36.0);
+        assert_eq!(layout.content.h, 256.0);
+    }
+
+    #[test]
+    fn status_bar_takes_the_bottom_row() {
+        let m = Metrics::new(CELL, 1.0);
+        let layout = split_window(400, 300, 2, true, m);
+        assert_eq!(layout.status.unwrap().y, 272.0);
+        assert_eq!(layout.content.h, 228.0);
+        let mut cells = Vec::new();
+        status_bar("tekus", "C:/t", 14, [0; 3], &mut cells);
+        let text: String = cells.iter().map(|c| c.ch).collect();
+        assert_eq!(text, " tekus   C:/t ");
+        assert_eq!(cells[1].bg, ACTIVE_BG);
+        let mut cells = Vec::new();
+        status_bar("tekus", "a long path", 5, [0; 3], &mut cells);
+        assert_eq!(cells.len(), 5);
     }
 
     #[test]

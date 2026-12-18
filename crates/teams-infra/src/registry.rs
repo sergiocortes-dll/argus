@@ -80,9 +80,9 @@ impl Registry {
     }
 
     pub fn root(&self, name: &TeamName) -> Option<PathBuf> {
-        let root = Path::new(self.teams.get(name)?);
+        let root: PathBuf = Path::new(self.teams.get(name)?).components().collect();
         Some(if root.is_absolute() {
-            root.to_owned()
+            root
         } else {
             self.home.join(root)
         })
@@ -145,7 +145,7 @@ mod tests {
         registry.insert(team("work"), Some(&elsewhere)).unwrap();
         assert_eq!(
             registry.root(&team("tekus")).unwrap(),
-            dir.join("teams/tekus")
+            dir.join("teams").join("tekus")
         );
         assert_eq!(registry.root(&team("work")).unwrap(), elsewhere);
         assert!(registry.insert(team("tekus"), None).is_err());

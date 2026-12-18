@@ -11,6 +11,7 @@ mod pointer;
 mod script;
 mod search;
 mod shortcuts;
+mod teams;
 mod view;
 mod workspace;
 
@@ -44,6 +45,7 @@ enum AppEvent {
 #[derive(Default)]
 struct View {
     bar: Option<Area>,
+    status: Option<Area>,
     tab_spans: Vec<(usize, usize)>,
     panes: Vec<(PaneId, Area)>,
     gaps: Vec<(Axis, Area)>,
@@ -90,6 +92,9 @@ struct App {
     bench: Option<bench::Bench>,
     script: Option<script::Script>,
     preedit: Option<ime::Preedit>,
+    teams: Option<teams::Teams>,
+    teams_home: Option<PathBuf>,
+    picker: Option<teams::Picker>,
     ime_area: Option<[u32; 4]>,
     placement: Option<placement::Placement>,
     // Read after the event batch: Windows reports a move before the maximized state.
@@ -164,6 +169,9 @@ impl App {
             bench: None,
             script: None,
             preedit: None,
+            teams: None,
+            teams_home: None,
+            picker: None,
             ime_area: None,
             placement: placement_path.as_deref().and_then(placement::load),
             placement_path,
@@ -196,6 +204,10 @@ impl App {
             },
             _ => return,
         };
+        if self.picker.is_some() {
+            self.picker_key(&key);
+            return;
+        }
         if self.search.is_some() && self.search_key(&key) {
             return;
         }
@@ -272,6 +284,10 @@ impl App {
                 self.clipboard_action(clipboard::ClipboardAction::Paste);
                 false
             }
+            Action::Teams => {
+                self.open_picker();
+                false
+            }
             Action::Search => {
                 self.open_search();
                 false
@@ -293,13 +309,11 @@ impl App {
             None => self.window_grid(),
         };
         let id = self.workspace.reserve_id();
-        let pane = Pane::spawn(
-            id,
-            size,
-            &self.settings.shell,
-            &self.settings.palette,
-            self.proxy.clone(),
-        );
+        let mut shell = self.settings.shell.clone();
+        if let Some(cwd) = self.team_cwd() {
+            shell = shell.cwd(cwd);
+        }
+        let pane = Pane::spawn(id, size, &shell, &self.settings.palette, self.proxy.clone());
         pane.is_running().then_some((id, pane))
     }
 
@@ -308,7 +322,14 @@ impl App {
             return (80, 24);
         };
         let (width, height) = renderer.size();
-        view::grid_size(view::split_window(width, height, 1, m).1, m.cell)
+        let layout = view::split_window(
+            width,
+            height,
+            1,
+            status_line(self.teams.as_ref()).is_some(),
+            m,
+        );
+        view::grid_size(layout.content, m.cell)
     }
 
     fn new_tab(&mut self) -> bool {
@@ -349,9 +370,18 @@ impl App {
             return;
         };
         let (width, height) = renderer.size();
-        let (bar, content) = view::split_window(width, height, self.workspace.tabs().len(), m);
+        let tabs = self.workspace.tabs().len();
+        let layout = view::split_window(
+            width,
+            height,
+            tabs,
+            status_line(self.teams.as_ref()).is_some(),
+            m,
+        );
+        let content = layout.content;
         let active = self.workspace.active_index();
-        self.view.bar = bar;
+        self.view.bar = layout.bar;
+        self.view.status = layout.status;
         let mut sizes = Vec::new();
         let (mut panes, mut gaps) = (Vec::new(), Vec::new());
         for (index, tab) in self.workspace.tabs().iter().enumerate() {
@@ -508,6 +538,11 @@ impl App {
                 bar.draw(&mut next.cells[start..start + screen.cols]);
             }
             if focused == Some(*id)
+                && let Some(picker) = &self.picker
+            {
+                picker.draw(&mut next.cells[start..], screen.cols, screen.rows);
+            }
+            if focused == Some(*id)
                 && let Some((row, col)) = screen.cursor
             {
                 let at = start + row * screen.cols;
@@ -558,6 +593,17 @@ impl App {
             next.grids.push(GridPlacement {
                 x: bar.x,
                 y: bar.y,
+                cols,
+                rows: 1,
+            });
+        }
+        let status_line = status_line(self.teams.as_ref());
+        if let (Some(status), Some((team, detail))) = (self.view.status, status_line) {
+            let cols = (status.w / m.cell.width).floor() as usize;
+            view::status_bar(&team, &detail, cols, next.background, &mut next.cells);
+            next.grids.push(GridPlacement {
+                x: status.x,
+                y: status.y,
                 cols,
                 rows: 1,
             });
@@ -791,6 +837,11 @@ fn map_named(key: WinitNamedKey) -> Option<NamedKey> {
     })
 }
 
+fn status_line(teams: Option<&teams::Teams>) -> Option<(String, String)> {
+    let team = teams?.active.as_ref()?;
+    Some((team.name.to_string(), team.root.display().to_string()))
+}
+
 fn to_grid_cell(c: &ScreenCell) -> GridCell {
     GridCell {
         ch: c.ch,
@@ -830,10 +881,14 @@ fn enable_ctrl_c() {
 }
 
 fn main() -> Result<()> {
+    let args = Args::parse()?;
+    if let Some(team_args) = &args.team {
+        let home = config::dir().ok_or_else(|| anyhow::anyhow!("no home folder"))?;
+        return teams::run_cli(&home, team_args);
+    }
     diag::start();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     diag::checkpoint("process start");
-    let args = Args::parse()?;
     let config_path = if args.script.is_some() {
         None
     } else {
@@ -875,9 +930,23 @@ fn main() -> Result<()> {
             let name = path.file_stem().unwrap_or_default();
             PathBuf::from("target").join("ui").join(name)
         });
+        let home = std::path::absolute(out.join("home"))?;
+        if home.exists() {
+            std::fs::remove_dir_all(&home)?;
+        }
         app.script = Some(script::Script::load(path, out)?);
         app.clipboard = clipboard::Clipboard::Memory(String::new());
+        app.teams_home = Some(home);
+    } else {
+        app.teams_home = config::dir();
     }
+    if let Some(home) = &app.teams_home {
+        match teams::Teams::open(home) {
+            Ok(teams) => app.teams = Some(teams),
+            Err(e) => log::error!("teams: {e:#}"),
+        }
+    }
+    diag::checkpoint("teams");
     event_loop.run_app(&mut app)?;
     if let Some(script) = &app.script {
         script.result()?;
@@ -888,6 +957,7 @@ fn main() -> Result<()> {
 
 #[derive(Default)]
 struct Args {
+    team: Option<Vec<String>>,
     bench: bool,
     script: Option<PathBuf>,
     out: Option<PathBuf>,
@@ -896,7 +966,15 @@ struct Args {
 impl Args {
     fn parse() -> Result<Self> {
         let mut args = Self::default();
-        let mut it = std::env::args_os().skip(1);
+        let mut it = std::env::args_os().skip(1).peekable();
+        if it.peek().and_then(|a| a.to_str()) == Some("team") {
+            args.team = Some(
+                it.skip(1)
+                    .map(|a| a.to_string_lossy().into_owned())
+                    .collect(),
+            );
+            return Ok(args);
+        }
         while let Some(arg) = it.next() {
             match arg.to_str() {
                 Some("--bench") => args.bench = true,
