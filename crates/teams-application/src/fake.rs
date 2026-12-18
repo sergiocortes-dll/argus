@@ -3,9 +3,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
-use teams_domain::{Branch, Team, TeamName};
+use teams_domain::{Branch, GitProvider, Team, TeamName};
 
-use crate::{Git, TeamStore};
+use crate::{Credential, Credentials, Git, Hosts, RemoteRepo, RepoHost, TeamStore};
 
 #[derive(Default)]
 pub(crate) struct Memory {
@@ -116,5 +116,75 @@ impl Git for FakeGit {
     fn protect(&self, dir: &Path) -> Result<()> {
         self.note(format!("protect {}", dir.display()));
         Ok(())
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct FakeCredentials {
+    pub map: RefCell<BTreeMap<String, Credential>>,
+}
+
+impl Credentials for FakeCredentials {
+    fn get(&self, key: &str) -> Result<Option<Credential>> {
+        Ok(self.map.borrow().get(key).cloned())
+    }
+
+    fn set(&self, key: &str, credential: &Credential) -> Result<()> {
+        self.map
+            .borrow_mut()
+            .insert(key.to_owned(), credential.clone());
+        Ok(())
+    }
+
+    fn delete(&self, key: &str) -> Result<()> {
+        self.map.borrow_mut().remove(key);
+        Ok(())
+    }
+}
+
+pub(crate) struct FakeHosts {
+    pub token: String,
+    pub repos: Vec<RemoteRepo>,
+}
+
+impl FakeHosts {
+    pub fn with_token(token: &str) -> Self {
+        Self {
+            token: token.to_owned(),
+            repos: Vec::new(),
+        }
+    }
+}
+
+struct FakeHost {
+    valid: bool,
+    repos: Vec<RemoteRepo>,
+}
+
+impl RepoHost for FakeHost {
+    fn verify(&self) -> Result<()> {
+        if !self.valid {
+            bail!("401 unauthorized");
+        }
+        Ok(())
+    }
+
+    fn list_repositories(&self) -> Result<Vec<RemoteRepo>> {
+        self.verify()?;
+        Ok(self.repos.clone())
+    }
+}
+
+impl Hosts for FakeHosts {
+    fn host(
+        &self,
+        _provider: GitProvider,
+        _workspace: &str,
+        credential: Credential,
+    ) -> Result<Box<dyn RepoHost>> {
+        Ok(Box::new(FakeHost {
+            valid: credential.token == self.token,
+            repos: self.repos.clone(),
+        }))
     }
 }

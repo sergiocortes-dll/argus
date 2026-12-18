@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod fake;
+mod providers;
 mod teams;
 mod work;
 
@@ -8,6 +9,11 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use teams_domain::{Branch, Team, TeamName};
 
+pub use providers::{
+    ConnectGit, Credential, Credentials, Hosts, Remote, RemoteRepo, RepoHost,
+    add_remote_repository, connect_git, credential_key, disconnect_git, find_remote, host_for,
+    remote_repositories,
+};
 pub use teams::{CreateTeam, Created, TeamSummary, create_team, list_teams, switch_team};
 pub use work::{
     AddRepository, AddedRepository, CreateWorktree, CreatedWorktree, OpenTask, add_repository,

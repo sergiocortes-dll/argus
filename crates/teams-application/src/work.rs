@@ -8,7 +8,7 @@ use teams_domain::{
 
 use crate::{Git, TeamStore};
 
-fn open_team(store: &impl TeamStore, team: &TeamName) -> Result<(PathBuf, Team)> {
+pub(crate) fn open_team(store: &impl TeamStore, team: &TeamName) -> Result<(PathBuf, Team)> {
     let root = store
         .root(team)?
         .with_context(|| format!("no team {team}"))?;

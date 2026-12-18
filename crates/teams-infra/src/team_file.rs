@@ -171,12 +171,11 @@ fn to_state(file: TeamFile) -> Result<TeamState> {
 }
 
 fn git_connection(git: GitFile) -> Result<GitConnection> {
-    let provider = match git.provider.to_ascii_lowercase().as_str() {
-        "github" => GitProvider::GitHub,
-        "bitbucket" => GitProvider::Bitbucket,
-        "gitlab" => GitProvider::GitLab,
-        "azure" | "azure-devops" | "azuredevops" => GitProvider::AzureDevOps,
-        other => bail!("unknown git provider {other:?}; use github, bitbucket, gitlab or azure"),
+    let Some(provider) = GitProvider::parse(&git.provider) else {
+        bail!(
+            "unknown git provider {:?}; use github, bitbucket, gitlab or azure",
+            git.provider
+        );
     };
     Ok(GitConnection {
         provider,
@@ -190,20 +189,11 @@ fn git_connection(git: GitFile) -> Result<GitConnection> {
     })
 }
 
-fn provider_name(provider: GitProvider) -> &'static str {
-    match provider {
-        GitProvider::GitHub => "github",
-        GitProvider::Bitbucket => "bitbucket",
-        GitProvider::GitLab => "gitlab",
-        GitProvider::AzureDevOps => "azure",
-    }
-}
-
 fn to_file(state: &TeamState) -> TeamFile {
     TeamFile {
         name: state.name.to_string(),
         git: state.git.as_ref().map(|g| GitFile {
-            provider: provider_name(g.provider).into(),
+            provider: g.provider.as_str().into(),
             workspace: g.workspace.clone(),
             credential: g.credential.clone(),
             base_branch_default: Some(g.base_branch.to_string()),

@@ -11,6 +11,33 @@ pub enum GitProvider {
     AzureDevOps,
 }
 
+impl GitProvider {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::GitHub => "github",
+            Self::Bitbucket => "bitbucket",
+            Self::GitLab => "gitlab",
+            Self::AzureDevOps => "azure",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        match name.to_ascii_lowercase().as_str() {
+            "github" => Some(Self::GitHub),
+            "bitbucket" => Some(Self::Bitbucket),
+            "gitlab" => Some(Self::GitLab),
+            "azure" | "azure-devops" | "azuredevops" => Some(Self::AzureDevOps),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for GitProvider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitConnection {
     pub provider: GitProvider,
@@ -69,6 +96,9 @@ pub enum TeamEvent {
     GitConnected {
         team: TeamName,
         provider: GitProvider,
+    },
+    GitDisconnected {
+        team: TeamName,
     },
     RepositoryAdded {
         team: TeamName,
@@ -191,6 +221,12 @@ impl Team {
         let provider = git.provider;
         self.state.git = Some(git);
         self.record(|team| TeamEvent::GitConnected { team, provider });
+    }
+
+    pub fn disconnect_git(&mut self) -> Option<GitConnection> {
+        let git = self.state.git.take()?;
+        self.record(|team| TeamEvent::GitDisconnected { team });
+        Some(git)
     }
 
     pub fn add_repository(&mut self, repo: Repository) -> Result<(), DomainError> {
@@ -343,6 +379,26 @@ mod tests {
         team.open_task(task("TSK-4675", Some("12"))).unwrap();
         team.take_events();
         team
+    }
+
+    #[test]
+    fn disconnecting_git_forgets_the_connection_once() {
+        let mut team = team();
+        team.connect_git(GitConnection {
+            provider: GitProvider::GitHub,
+            workspace: "acme".into(),
+            credential: None,
+            base_branch: branch("main"),
+        });
+        assert!(team.disconnect_git().is_some());
+        assert!(team.git().is_none());
+        assert!(team.disconnect_git().is_none());
+        let events = team.take_events();
+        assert!(matches!(
+            events.last(),
+            Some(TeamEvent::GitDisconnected { .. })
+        ));
+        assert_eq!(events.len(), 2);
     }
 
     fn repo(name: &str) -> Repository {
