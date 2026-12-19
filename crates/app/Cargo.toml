@@ -28,6 +28,10 @@ serde_json.workspace = true
 teams-domain.workspace = true
 teams-application.workspace = true
 teams-infra.workspace = true
+llm.workspace = true
+llm-infra.workspace = true
+agent.workspace = true
+agent-infra.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

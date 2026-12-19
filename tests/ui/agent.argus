@@ -1,0 +1,42 @@
+wait-for PS C:\
+cli team new acme
+type cd '{home}/teams/acme'
+key enter
+wait-blocks 1
+expect-not Cannot find path
+fake-llm tests/ui/agent.json
+key ctrl+space
+expect agent · claude
+type add a note
+key enter
+wait-for Allow write_file note.txt ? y / n
+expect +hello
+shot approval
+key n
+wait-for declined: write_file note.txt
+wait-for You declined, so I stopped.
+wait-for Enter sends · Esc closes
+type try again
+key enter
+wait-for Allow write_file note.txt ? y / n
+key y
+wait-for Done: note.txt is written.
+wait-for Enter sends · Esc closes
+expect ✓ write_file: wrote note.txt
+expect ✓ list_dir:
+shot done
+key escape
+expect-not agent · claude
+type Get-Content note.txt
+key enter
+wait-blocks 2
+expect-focused hello
+type cmd /c exit 3
+key enter
+wait-blocks 3
+key ctrl+shift+up
+key ctrl+space
+expect › Explain why this command failed and how to fix it.
+key enter
+wait-for Exit code 3 comes from cmd.
+shot fix

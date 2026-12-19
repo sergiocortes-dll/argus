@@ -394,7 +394,16 @@ impl Tool for WriteFile {
         let content = text(input, "content");
         Some(match read_text(&path) {
             Ok(old) => diff(&old, &content),
-            Err(_) => format!("new file, {} lines", content.lines().count()),
+            Err(_) => {
+                let mut lines = vec![format!("new file, {} lines", content.lines().count())];
+                lines.extend(
+                    content
+                        .lines()
+                        .take(MAX_PREVIEW)
+                        .map(|line| format!("+{line}")),
+                );
+                lines.join("\n")
+            }
         })
     }
 

@@ -1,0 +1,10 @@
+[
+  {"text": "Writing the note.", "calls": [{"name": "write_file", "input": {"path": "note.txt", "content": "hello\n"}}]},
+  {"text": "You declined, so I stopped."},
+  {"text": "Trying again.", "calls": [
+    {"name": "write_file", "input": {"path": "note.txt", "content": "hello\n"}},
+    {"name": "list_dir", "input": {}}
+  ]},
+  {"text": "Done: note.txt is written."},
+  {"text": "Exit code 3 comes from cmd."}
+]

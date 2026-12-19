@@ -1,10 +1,12 @@
 #![windows_subsystem = "windows"]
 
+mod agent_ui;
 mod bench;
 mod blocks;
 mod cli;
 mod clipboard;
 mod config;
+mod fake_llm;
 mod fake_provider;
 mod frame;
 mod ime;
@@ -48,6 +50,7 @@ enum AppEvent {
     Pty(PaneId, PtyEvent),
     ConfigChanged,
     Job(u64, remotes::Job),
+    Agent(u64, agent_ui::AgentMsg),
 }
 
 #[derive(Default)]
@@ -105,6 +108,9 @@ struct App {
     next_job: u64,
     integration_installed: bool,
     panel: Option<panel::Panel>,
+    agent: Option<agent_ui::AgentView>,
+    llm: Option<(config::Profile, Arc<dyn llm::LlmProvider>)>,
+    fake_llm: Option<Arc<dyn llm::LlmProvider>>,
     ime_area: Option<[u32; 4]>,
     placement: Option<placement::Placement>,
     // Read after the event batch: Windows reports a move before the maximized state.
@@ -184,6 +190,9 @@ impl App {
             next_job: 0,
             integration_installed: false,
             panel: None,
+            agent: None,
+            llm: None,
+            fake_llm: None,
             ime_area: None,
             placement: placement_path.as_deref().and_then(placement::load),
             placement_path,
@@ -218,6 +227,10 @@ impl App {
         };
         if self.panel.is_some() {
             self.panel_key(&key);
+            return;
+        }
+        if self.agent_open() {
+            self.agent_key(&key);
             return;
         }
         if self.search.is_some() && self.search_key(&key) {
@@ -324,6 +337,10 @@ impl App {
             }
             Action::Search => {
                 self.open_search();
+                false
+            }
+            Action::Agent => {
+                self.toggle_agent();
                 false
             }
         };
@@ -621,6 +638,15 @@ impl App {
                 && let Some(panel) = &self.panel
             {
                 panel.draw(&mut next.cells[start..], screen.cols, screen.rows);
+            } else if focused == Some(*id)
+                && let Some(view) = self.agent.as_ref().filter(|view| view.open)
+            {
+                view.draw(
+                    &self.settings.agent.profile,
+                    &mut next.cells[start..],
+                    screen.cols,
+                    screen.rows,
+                );
             }
             if focused == Some(*id)
                 && let Some((row, col)) = screen.cursor
@@ -830,6 +856,7 @@ impl ApplicationHandler<AppEvent> for App {
             }
             AppEvent::ConfigChanged => self.reload_config(),
             AppEvent::Job(id, job) => self.job_done(id, job),
+            AppEvent::Agent(id, message) => self.agent_message(id, message),
         }
     }
 

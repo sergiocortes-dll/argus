@@ -130,7 +130,7 @@ fn write_file_previews_and_creates_folders() {
     let temp = Temp::new();
     let write = WriteFile(temp.workspace());
     let input = json!({"path": "new/dir/f.txt", "content": "a\nb\n"});
-    assert_eq!(write.preview(&input).unwrap(), "new file, 2 lines");
+    assert_eq!(write.preview(&input).unwrap(), "new file, 2 lines\n+a\n+b");
     write.run(&input, &go()).unwrap();
     assert_eq!(temp.read("new/dir/f.txt"), "a\nb\n");
     let input = json!({"path": "new/dir/f.txt", "content": "a\nc\n"});

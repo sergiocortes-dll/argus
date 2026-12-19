@@ -61,8 +61,27 @@ ansi = [
 # previous_block = "ctrl+shift+up"
 # next_block = "ctrl+shift+down"
 # copy_command = "ctrl+alt+shift+c"
+# agent opens the agent; on a selected failed block it offers to explain and fix it.
+# agent = "ctrl+space"
 
 [gpu]
 # Vulkan drivers Argus may load, e.g. "*amd*" to keep a hybrid laptop's
 # discrete GPU asleep. Applies after a restart; ARGUS_VULKAN_DRIVERS wins.
 # vulkan_drivers = "*amd*"
+
+[agent]
+# The model the agent uses. Without this section it uses Claude Opus 5.5.
+# Anthropic credentials: `ant auth login`, ANTHROPIC_API_KEY, or
+# `argus agent key <profile>` (stored in the OS credential store).
+# profile = "claude"
+# max_steps = 50
+#
+# [agent.profiles.claude]
+# provider = "anthropic"
+# model = "claude-opus-5-5"
+# effort = "high"            # low, medium, high, xhigh or max
+#
+# [agent.profiles.local]
+# provider = "openai"        # any OpenAI-compatible server, such as Ollama
+# base_url = "http://127.0.0.1:11434/v1"
+# model = "qwen3"

@@ -41,6 +41,7 @@ enum Step {
     ExpectOpened(String),
     Cli(String),
     FakeProvider(String),
+    FakeLlm(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -165,6 +166,7 @@ fn parse_step(cmd: &str, arg: &str) -> Result<Step> {
         "expect-opened" => Step::ExpectOpened(text()?),
         "cli" => Step::Cli(text()?),
         "fake-provider" => Step::FakeProvider(text()?),
+        "fake-llm" => Step::FakeLlm(text()?),
         _ => bail!("unknown command {cmd:?}"),
     })
 }
@@ -374,6 +376,10 @@ impl App {
             Step::WaitFor(text) => self.block(Block::Text(text, now + WAIT_FOR)),
             Step::WaitBlocks(count) => self.block(Block::Blocks(count, now + WAIT_FOR)),
             Step::Type(text) => {
+                let text = match &self.team_env {
+                    Some(env) => text.replace("{home}", &env.home.to_string_lossy()),
+                    None => text,
+                };
                 for c in text.chars() {
                     let key = if c == ' ' {
                         WinitKey::Named(WinitNamedKey::Space)
@@ -458,6 +464,10 @@ impl App {
                     teams.reload()?;
                 }
                 self.relayout();
+            }
+            Step::FakeLlm(path) => {
+                let scripted = crate::fake_llm::Scripted::load(&std::path::absolute(path)?)?;
+                self.fake_llm = Some(std::sync::Arc::new(scripted));
             }
             Step::FakeProvider(spec) => {
                 let mut repos = Vec::new();

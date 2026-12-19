@@ -21,6 +21,7 @@ pub(crate) enum Action {
     PreviousBlock,
     NextBlock,
     CopyCommand,
+    Agent,
 }
 
 const ACTIONS: &[(&str, Action)] = &[
@@ -43,6 +44,7 @@ const ACTIONS: &[(&str, Action)] = &[
     ("previous_block", Action::PreviousBlock),
     ("next_block", Action::NextBlock),
     ("copy_command", Action::CopyCommand),
+    ("agent", Action::Agent),
 ];
 
 #[cfg(not(target_os = "macos"))]
@@ -66,6 +68,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("previous_block", "ctrl+shift+up"),
     ("next_block", "ctrl+shift+down"),
     ("copy_command", "ctrl+alt+shift+c"),
+    ("agent", "ctrl+space"),
 ];
 
 #[cfg(target_os = "macos")]
@@ -89,6 +92,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("previous_block", "cmd+up"),
     ("next_block", "cmd+down"),
     ("copy_command", "cmd+alt+c"),
+    ("agent", "ctrl+space"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -14,8 +14,9 @@ use teams_infra::{FsTeamStore, GitCli};
 
 use crate::teams::Env;
 
-pub(crate) const COMMANDS: [&str; 5] = ["team", "repo", "task", "worktree", "git"];
+pub(crate) const COMMANDS: [&str; 6] = ["team", "repo", "task", "worktree", "git", "agent"];
 const TOKEN_VAR: &str = "ARGUS_GIT_TOKEN";
+const AGENT_KEY_VAR: &str = "ARGUS_AGENT_KEY";
 const VALUED: [&str; 9] = [
     "--user",
     "--root",
@@ -33,7 +34,9 @@ const USAGE: &str = "usage:
   argus task list | new <id> <title...> --type <type> [--sprint <sprint>] | close <id>
   argus worktree list | new <task> <repo> [--branch <branch>] | rm <task> <repo> [--force]
   argus git status | disconnect | connect <github|bitbucket> <workspace> [--user <email>] [--branch <base>]
+  argus agent key <profile> | forget <profile>
   git connect reads the token from ARGUS_GIT_TOKEN or the first line of stdin;
+  agent key reads the API key from ARGUS_AGENT_KEY or the first line of stdin;
   Bitbucket API tokens need --user <Atlassian account email>.
   repo, task, worktree and git take --team <name>; the active team is the default.";
 
@@ -41,8 +44,8 @@ fn is_url(text: &str) -> bool {
     text.contains(['/', '\\', ':', '@']) || std::path::Path::new(text).is_dir()
 }
 
-fn read_token() -> Result<String> {
-    if let Ok(token) = std::env::var(TOKEN_VAR)
+fn read_token(var: &str) -> Result<String> {
+    if let Ok(token) = std::env::var(var)
         && !token.trim().is_empty()
     {
         return Ok(token);
@@ -50,7 +53,7 @@ fn read_token() -> Result<String> {
     let mut line = String::new();
     std::io::stdin().lock().read_line(&mut line)?;
     if line.trim().is_empty() {
-        bail!("no token: set {TOKEN_VAR} or pipe the token on stdin");
+        bail!("no secret: set {var} or pipe it on stdin");
     }
     Ok(line)
 }
@@ -198,7 +201,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
             let name = team()?;
             let provider = GitProvider::parse(provider)
                 .with_context(|| format!("unknown provider {provider}; use github or bitbucket"))?;
-            let token = read_token()?;
+            let token = read_token(TOKEN_VAR)?;
             connect_git(
                 &mut store,
                 &env.secrets,
@@ -215,6 +218,22 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
             println!(
                 "Connected {name} to {provider} {workspace}; the token is in the OS credential store"
             );
+        }
+        ["agent", "key", profile] => {
+            let key = read_token(AGENT_KEY_VAR)?;
+            env.secrets.set(
+                &crate::agent_ui::agent_key_name(profile),
+                &teams_application::Credential {
+                    user: None,
+                    token: key.trim().to_string(),
+                },
+            )?;
+            println!("Stored the API key for agent profile {profile} in the OS credential store");
+        }
+        ["agent", "forget", profile] => {
+            env.secrets
+                .delete(&crate::agent_ui::agent_key_name(profile))?;
+            println!("Removed the API key for agent profile {profile}");
         }
         ["git", "disconnect"] => {
             let name = team()?;

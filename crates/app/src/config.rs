@@ -18,6 +18,28 @@ pub(crate) struct Settings {
     pub shell_integration: bool,
     pub keymap: Keymap,
     pub vulkan_drivers: Option<String>,
+    pub agent: AgentSettings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProviderKind {
+    Anthropic,
+    OpenAi,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Profile {
+    pub name: String,
+    pub provider: ProviderKind,
+    pub model: String,
+    pub effort: llm_infra::Effort,
+    pub base_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AgentSettings {
+    pub profile: Profile,
+    pub max_steps: usize,
 }
 
 impl Default for Settings {
@@ -34,6 +56,24 @@ struct File {
     shell: ShellSection,
     keybindings: BTreeMap<String, Keys>,
     gpu: GpuSection,
+    agent: AgentSection,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct AgentSection {
+    profile: Option<String>,
+    max_steps: Option<usize>,
+    profiles: BTreeMap<String, ProfileSection>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ProfileSection {
+    provider: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+    base_url: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -157,13 +197,80 @@ impl File {
             .collect();
         let keymap = Keymap::with_overrides(&overrides).map_err(|e| format!("keybindings: {e}"))?;
 
+        let agent = self.agent.resolve()?;
+
         Ok(Settings {
+            agent,
             font,
             palette,
             shell,
             shell_integration: self.shell.integration.unwrap_or(true),
             keymap,
             vulkan_drivers: self.gpu.vulkan_drivers.filter(|d| !d.trim().is_empty()),
+        })
+    }
+}
+
+impl AgentSection {
+    fn resolve(mut self) -> Result<AgentSettings, String> {
+        let name = self
+            .profile
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| "claude".to_string());
+        let section = match self.profiles.remove(&name) {
+            Some(section) => section,
+            None if name == "claude" => ProfileSection::default(),
+            None => {
+                return Err(format!(
+                    "agent.profile `{name}` has no [agent.profiles.{name}]"
+                ));
+            }
+        };
+        let provider = match section.provider.as_deref().unwrap_or("anthropic") {
+            "anthropic" => ProviderKind::Anthropic,
+            "openai" => ProviderKind::OpenAi,
+            other => {
+                return Err(format!(
+                    "agent.profiles.{name}.provider `{other}` is not anthropic or openai"
+                ));
+            }
+        };
+        let model = match (section.model.filter(|m| !m.trim().is_empty()), provider) {
+            (Some(model), _) => model,
+            (None, ProviderKind::Anthropic) => llm_infra::DEFAULT_MODEL.to_string(),
+            (None, ProviderKind::OpenAi) => {
+                return Err(format!(
+                    "agent.profiles.{name}.model is required for openai"
+                ));
+            }
+        };
+        let effort = match section.effort.as_deref() {
+            None => llm_infra::Effort::High,
+            Some(text) => llm_infra::Effort::parse(text).ok_or_else(|| {
+                format!(
+                    "agent.profiles.{name}.effort `{text}` is not low, medium, high, xhigh or max"
+                )
+            })?,
+        };
+        let base_url = section.base_url.filter(|url| !url.trim().is_empty());
+        if provider == ProviderKind::OpenAi && base_url.is_none() {
+            return Err(format!(
+                "agent.profiles.{name}.base_url is required for openai"
+            ));
+        }
+        let max_steps = self.max_steps.unwrap_or(50);
+        if !(1..=500).contains(&max_steps) {
+            return Err(format!("agent.max_steps {max_steps} is outside 1..=500"));
+        }
+        Ok(AgentSettings {
+            profile: Profile {
+                name,
+                provider,
+                model,
+                effort,
+                base_url,
+            },
+            max_steps,
         })
     }
 }
