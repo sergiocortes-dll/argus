@@ -15,6 +15,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  APPIMAGE_EXTRACT_AND_RUN: 1
 
 jobs:
   package:
@@ -43,7 +44,7 @@ jobs:
           version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "Cargo.toml has $version, tag is $GITHUB_REF_NAME"; exit 1; }
       - run: cargo install cargo-packager --locked --version 0.11.8
-      - run: cargo packager --release -p app -f ${{ matrix.formats }}
+      - run: cargo packager --release -p app -f ${{ matrix.formats }} -v
       - name: Collect packages
         shell: bash
         run: |
