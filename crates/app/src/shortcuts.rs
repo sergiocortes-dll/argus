@@ -240,6 +240,7 @@ mod tests {
         ctrl: true,
         alt: false,
     };
+    #[cfg(not(target_os = "macos"))]
     const CTRL: Mods = Mods {
         shift: false,
         ctrl: true,

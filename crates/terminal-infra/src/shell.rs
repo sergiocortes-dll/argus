@@ -154,10 +154,9 @@ impl ShellCommand {
 
     // PowerShell's line editor pastes on Ctrl+V itself.
     pub fn pastes_on_ctrl_v(&self) -> bool {
-        let stem = Path::new(&self.program)
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_ascii_lowercase());
-        matches!(stem.as_deref(), Some("pwsh" | "powershell"))
+        let name = self.program.rsplit(['/', '\\']).next().unwrap_or_default();
+        let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+        matches!(stem.to_ascii_lowercase().as_str(), "pwsh" | "powershell")
     }
 
     pub fn default_shell() -> Self {

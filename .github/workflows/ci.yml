@@ -44,7 +44,7 @@ jobs:
       - name: Report bench
         if: always()
         shell: bash
-        run: grep '^median' bench.txt | sed 's/^/::notice title=bench::/' || true
+        run: grep -E '^(BENCH|median|[0-9]+ failure)' bench.txt | sed 's/^/::notice title=bench::/' || true
       - name: UI scripts
         shell: bash
         run: scripts/ui.sh
