@@ -46,5 +46,6 @@ jobs:
         shell: bash
         run: grep -E '^(BENCH|median|[0-9]+ failure)' bench.txt | sed 's/^/::notice title=bench::/' || true
       - name: UI scripts
+        if: always()
         shell: bash
         run: scripts/ui.sh

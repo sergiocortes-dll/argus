@@ -15,6 +15,7 @@ pub(crate) struct Bench {
     first_frame_ms: Option<f64>,
     tabs_opened: bool,
     last_output: Instant,
+    outputs: u64,
     idle_from: Option<(Instant, f64, f64)>,
 }
 
@@ -26,6 +27,7 @@ impl Bench {
             first_frame_ms: None,
             tabs_opened: false,
             last_output: now,
+            outputs: 0,
             idle_from: None,
         }
     }
@@ -36,6 +38,7 @@ impl Bench {
 
     pub(crate) fn output(&mut self) {
         self.last_output = Instant::now();
+        self.outputs += 1;
     }
 }
 
@@ -81,9 +84,18 @@ impl App {
             };
             let tabs = self.workspace.tabs().len();
             let status = if idle_done { "ok" } else { "timeout" };
+            let outputs = bench.outputs;
+            let quiet_ms = now.duration_since(bench.last_output).as_millis();
             println!(
-                "BENCH status={status} first_frame_ms={startup:.1} idle_rss_mb={rss:.1} idle_cpu_pct={cpu:.2} tabs={tabs}"
+                "BENCH status={status} first_frame_ms={startup:.1} idle_rss_mb={rss:.1} idle_cpu_pct={cpu:.2} tabs={tabs} outputs={outputs} quiet_ms={quiet_ms}"
             );
+            if !idle_done {
+                let screen = self.focused_text();
+                let lines: Vec<&str> = screen.lines().filter(|l| !l.trim().is_empty()).collect();
+                for line in &lines[lines.len().saturating_sub(5)..] {
+                    println!("BENCH_SCREEN {}", line.trim_end());
+                }
+            }
             self.quit = true;
         }
     }

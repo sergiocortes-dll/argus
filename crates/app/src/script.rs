@@ -550,7 +550,7 @@ impl App {
             .map_or(0, |p| p.emulator.blocks().filter(|b| b.finished()).count())
     }
 
-    fn focused_text(&mut self) -> String {
+    pub(crate) fn focused_text(&mut self) -> String {
         let mut out = String::new();
         if let Some(pane) = self.workspace.focused_pane_mut() {
             pane.emulator.screen_into(&mut pane.screen, true);
