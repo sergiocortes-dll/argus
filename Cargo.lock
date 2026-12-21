@@ -723,8 +723,10 @@ dependencies = [
 name = "diag"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "log",
  "memory-stats",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -27,3 +27,24 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+
+  runtime:
+    runs-on: windows-latest
+    env:
+      WGPU_BACKEND: dx12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Bench (startup, idle RAM and CPU budgets)
+        shell: bash
+        run: |
+          set -o pipefail
+          scripts/bench.sh 5 | tee bench.txt
+      - name: Report bench
+        if: always()
+        shell: bash
+        run: grep '^median' bench.txt | sed 's/^/::notice title=bench::/' || true
+      - name: UI scripts
+        shell: bash
+        run: scripts/ui.sh

@@ -6,6 +6,7 @@ use crate::App;
 
 const TABS: usize = 3;
 const QUIET: Duration = Duration::from_secs(3);
+const IDLE: Duration = Duration::from_secs(3);
 const TIMEOUT: Duration = Duration::from_secs(30);
 const TICK: Duration = Duration::from_millis(250);
 
@@ -14,6 +15,7 @@ pub(crate) struct Bench {
     first_frame_ms: Option<f64>,
     tabs_opened: bool,
     last_output: Instant,
+    idle_from: Option<(Instant, f64, f64)>,
 }
 
 impl Bench {
@@ -24,6 +26,7 @@ impl Bench {
             first_frame_ms: None,
             tabs_opened: false,
             last_output: now,
+            idle_from: None,
         }
     }
 
@@ -52,13 +55,34 @@ impl App {
         }
         let quiet = bench.tabs_opened && now.duration_since(bench.last_output) >= QUIET;
         let timed_out = now.duration_since(bench.started) >= TIMEOUT;
-        if quiet || timed_out {
+        if quiet && bench.idle_from.is_none() {
+            bench.idle_from = Some((
+                now,
+                diag::cpu_ms().unwrap_or(f64::NAN),
+                diag::rss_mb().unwrap_or(f64::NAN),
+            ));
+            return;
+        }
+        let idle_done = bench
+            .idle_from
+            .is_some_and(|(from, _, _)| now.duration_since(from) >= IDLE);
+        if !quiet && bench.idle_from.is_some() {
+            bench.idle_from = None;
+        }
+        if idle_done || timed_out {
             let startup = bench.first_frame_ms.unwrap_or(f64::NAN);
-            let rss = diag::rss_mb().unwrap_or(f64::NAN);
+            let (cpu, rss) = match bench.idle_from {
+                Some((from, cpu, rss)) => {
+                    let spent = diag::cpu_ms().unwrap_or(f64::NAN) - cpu;
+                    let wall = now.duration_since(from).as_secs_f64() * 1000.0;
+                    (100.0 * spent / wall, rss)
+                }
+                None => (f64::NAN, diag::rss_mb().unwrap_or(f64::NAN)),
+            };
             let tabs = self.workspace.tabs().len();
-            let status = if quiet { "ok" } else { "timeout" };
+            let status = if idle_done { "ok" } else { "timeout" };
             println!(
-                "BENCH status={status} first_frame_ms={startup:.1} idle_rss_mb={rss:.1} tabs={tabs}"
+                "BENCH status={status} first_frame_ms={startup:.1} idle_rss_mb={rss:.1} idle_cpu_pct={cpu:.2} tabs={tabs}"
             );
             self.quit = true;
         }
