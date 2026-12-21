@@ -750,6 +750,15 @@ impl ApplicationHandler<AppEvent> for App {
             return;
         }
         let mut attrs = Window::default_attributes().with_title("Argus");
+        #[cfg(windows)]
+        {
+            use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
+            if let Ok(icon) = winit::window::Icon::from_resource(1, None) {
+                attrs = attrs
+                    .with_window_icon(Some(icon.clone()))
+                    .with_taskbar_icon(Some(icon));
+            }
+        }
         if self.script.is_some() {
             attrs = attrs.with_inner_size(script::SIZE).with_visible(false);
         } else if let Some(saved) = self.placement {

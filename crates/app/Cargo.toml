@@ -5,6 +5,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+build = "build.rs"
+
 [[bin]]
 name = "argus"
 path = "src/main.rs"
@@ -38,3 +40,19 @@ windows-sys.workspace = true
 
 [lints]
 workspace = true
+
+[build-dependencies]
+embed-resource = "3"
+
+[package.metadata.packager]
+product-name = "Argus"
+identifier = "dev.argus.terminal"
+description = "Agentic GPU terminal with teams, worktrees and blocks"
+publisher = "Argus"
+category = "DeveloperTool"
+before-packaging-command = "cargo build --release -p app"
+binaries = [{ path = "argus", main = true }]
+icons = ["../../assets/argus-32.png", "../../assets/argus-128.png", "../../assets/argus-256.png", "../../assets/argus-512.png", "../../assets/argus.ico"]
+
+[package.metadata.packager.deb]
+depends = ["libxkbcommon0", "libwayland-client0"]
