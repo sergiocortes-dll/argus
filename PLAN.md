@@ -238,3 +238,4 @@ MCP client (`rmcp`), AI autocomplete, shareable themes, GitLab / Azure DevOps ad
 ## 9. References to study (not copy)
 
 Alacritty (VT engine), WezTerm (pty, multiplexing), Rio (Rust + wgpu terminal), Zed (`gpui`), `iced_term` / `egui_term` (widgets over `alacritty_terminal`).
+- Ship `argus.com` in the MSI/NSIS installers (or split into a console `argus.exe` and `argus-gui.exe`); lock fallback glyphs to the cell grid.

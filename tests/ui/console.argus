@@ -1,0 +1,16 @@
+wait-for PS C:\
+cli team new acme
+type $env:ARGUS_HOME = '{home}'; cd '{home}/teams/acme'
+key enter
+wait-blocks 1
+type Set-Content actions/slow.ps1 'Start-Sleep -Milliseconds 1500; Write-Output SLOW-DONE'
+key enter
+wait-blocks 2
+type Set-Content actions/slow.toml "description = 'Slow'`nrun = 'slow.ps1'"
+key enter
+wait-blocks 3
+type & '{bin}argus-console.exe' action run slow; Write-Output "AFTER-$LASTEXITCODE"
+key enter
+wait-for AFTER-0
+expect SLOW-DONE
+shot waited

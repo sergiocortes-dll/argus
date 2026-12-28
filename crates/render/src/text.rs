@@ -2,7 +2,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use glyphon::{
     Attrs, Buffer, Cache, Color, Family, FontSystem, Metrics, Resolution, Shaping, Style,
-    SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight,
+    SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight, Wrap,
 };
 
 use crate::{GridCell, GridPlacement};
@@ -132,7 +132,9 @@ impl TextGrid {
         let row_count: usize = grids.iter().map(|g| g.rows).sum();
         self.rows.truncate(row_count);
         while self.rows.len() < row_count {
-            let buffer = Buffer::new(&mut self.font_system, metrics);
+            let mut buffer = Buffer::new(&mut self.font_system, metrics);
+            // A terminal row never wraps: a fallback glyph wider than its cell would push the rest of the row onto a hidden second line.
+            buffer.set_wrap(Wrap::None);
             self.rows.push(Row { hash: 0, buffer });
         }
 

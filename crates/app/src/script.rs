@@ -380,6 +380,10 @@ impl App {
                     Some(env) => text.replace("{home}", &env.home.to_string_lossy()),
                     None => text,
                 };
+                let text = match std::env::current_exe() {
+                    Ok(exe) => text.replace("{bin}", &exe.with_file_name("").to_string_lossy()),
+                    Err(_) => text,
+                };
                 for c in text.chars() {
                     let key = if c == ' ' {
                         WinitKey::Named(WinitNamedKey::Space)
