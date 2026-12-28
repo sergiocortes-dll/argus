@@ -514,13 +514,15 @@ impl App {
             .teams
             .as_ref()
             .and_then(|teams| teams.active_team().ok());
-        let action_tool = team.as_ref().and_then(|(root, _)| {
-            let (found, errors) = actions::discover(root);
-            for error in errors {
-                log::warn!("action: {error}");
-            }
-            actions::ActionTool::new(root.clone(), found)
-        });
+        let action_tool = self
+            .action_catalog()
+            .ok()
+            .and_then(|(root, found, errors)| {
+                for error in errors {
+                    log::warn!("action: {error}");
+                }
+                actions::ActionTool::new(root, found)
+            });
         let runs_root = match (&team, &self.team_env) {
             (Some((root, _)), _) => root.clone(),
             (None, Some(env)) => env.home.clone(),

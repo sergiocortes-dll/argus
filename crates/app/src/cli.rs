@@ -320,7 +320,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
         ["action", "list"] => {
             let name = team()?;
             let root = store.root(&name)?.context("team has no root")?;
-            let (found, errors) = actions::discover(&root);
+            let (found, errors) = crate::builtins::catalog(&root, &env.home, &name.to_string());
             if found.is_empty() && errors.is_empty() {
                 println!(
                     "No actions yet: add <name>.toml and its script to {}",
@@ -353,7 +353,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
         ["action", "run", action, ..] => {
             let name = team()?;
             let root = store.root(&name)?.context("team has no root")?;
-            let action = actions::find(&root, action)?;
+            let action = crate::builtins::find(&root, &env.home, &name.to_string(), action)?;
             let given = actions::parse_inputs(&p.words[3..])?;
             let outcome =
                 crate::trace::run_action(&root, &action, &given, &llm::Cancel::default())?;

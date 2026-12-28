@@ -40,10 +40,27 @@ struct Manifest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Arg {
+    Text(String),
+    Input(String),
+    Flag(String, String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Runner {
+    Script(PathBuf),
+    Program {
+        program: PathBuf,
+        args: Vec<Arg>,
+        env: Vec<(String, String)>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Action {
     pub name: String,
     pub description: String,
-    pub script: PathBuf,
+    pub runner: Runner,
     pub timeout: Duration,
     pub inputs: Vec<Input>,
 }
@@ -57,6 +74,22 @@ pub struct Outcome {
 
 pub fn actions_dir(team_root: &Path) -> PathBuf {
     team_root.join(ACTIONS_DIR)
+}
+
+pub fn discover_with(team_root: &Path, builtins: Vec<Action>) -> (Vec<Action>, Vec<String>) {
+    let (found, mut errors) = discover(team_root);
+    let mut actions = builtins;
+    for action in found {
+        if actions.iter().any(|a| a.name == action.name) {
+            errors.push(format!(
+                "{}: the name is taken by a built-in action",
+                action.name
+            ));
+        } else {
+            actions.push(action);
+        }
+    }
+    (actions, errors)
 }
 
 pub fn discover(team_root: &Path) -> (Vec<Action>, Vec<String>) {
@@ -128,7 +161,7 @@ fn load(dir: &Path, path: &Path) -> Result<Action> {
     Ok(Action {
         name,
         description: manifest.description,
-        script,
+        runner: Runner::Script(script),
         timeout: Duration::from_secs(
             manifest
                 .timeout_secs
@@ -174,7 +207,29 @@ impl Action {
         cancel: &Cancel,
     ) -> Result<Outcome> {
         let values = self.resolve(given)?;
-        let mut cmd = interpreter(&self.script);
+        let mut cmd = match &self.runner {
+            Runner::Script(script) => interpreter(script),
+            Runner::Program { program, args, env } => {
+                let mut cmd = Command::new(program);
+                for arg in args {
+                    match arg {
+                        Arg::Text(text) => {
+                            cmd.arg(text);
+                        }
+                        Arg::Input(name) => {
+                            cmd.arg(values.get(name).map_or("", String::as_str));
+                        }
+                        Arg::Flag(flag, name) => {
+                            if let Some(value) = values.get(name).filter(|v| !v.is_empty()) {
+                                cmd.args([flag, value]);
+                            }
+                        }
+                    }
+                }
+                cmd.envs(env.iter().map(|(k, v)| (k, v)));
+                cmd
+            }
+        };
         cmd.current_dir(team_root).env("ARGUS_TEAM_ROOT", team_root);
         for (name, value) in &values {
             cmd.env(env_name(name), value);

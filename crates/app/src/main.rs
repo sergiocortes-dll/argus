@@ -4,6 +4,7 @@ mod actions_ui;
 mod agent_ui;
 mod bench;
 mod blocks;
+mod builtins;
 mod cli;
 mod clipboard;
 mod config;

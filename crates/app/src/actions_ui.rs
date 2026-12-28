@@ -16,11 +16,39 @@ impl App {
         }
     }
 
+    pub(crate) fn action_catalog(
+        &self,
+    ) -> Result<(PathBuf, Vec<actions::Action>, Vec<String>), String> {
+        let root = self.team_root()?;
+        let team = match self.teams.as_ref().map(|teams| teams.active_name()) {
+            Some(Ok(name)) => name.to_string(),
+            Some(Err(e)) => return Err(format!("{e:#}")),
+            None => return Err("No team is active".into()),
+        };
+        let home = self
+            .team_env
+            .as_ref()
+            .map(|env| env.home.clone())
+            .ok_or("teams are unavailable")?;
+        let (found, errors) = crate::builtins::catalog(&root, &home, &team);
+        Ok((root, found, errors))
+    }
+
+    fn find_action(&self, name: &str) -> Result<(PathBuf, actions::Action), String> {
+        let (root, found, errors) = self.action_catalog()?;
+        match found.into_iter().find(|a| a.name == name) {
+            Some(action) => Ok((root, action)),
+            None => Err(errors
+                .into_iter()
+                .find(|e| e.contains(&format!("{name}.toml")))
+                .unwrap_or_else(|| format!("no action named {name:?}"))),
+        }
+    }
+
     pub(crate) fn open_actions_panel(&mut self) {
         let mut panel = Panel::new("Actions", "");
-        match self.team_root() {
-            Ok(root) => {
-                let (found, errors) = actions::discover(&root);
+        match self.action_catalog() {
+            Ok((root, found, errors)) => {
                 panel.empty = format!(
                     "No actions yet: add <name>.toml and its script to {}",
                     actions::actions_dir(&root).display()
@@ -62,13 +90,9 @@ impl App {
         mut values: Vec<(String, String)>,
         text: String,
     ) {
-        let root = match self.team_root() {
-            Ok(root) => root,
+        let action = match self.find_action(&name) {
+            Ok((_, action)) => action,
             Err(error) => return self.panel_error(error),
-        };
-        let action = match actions::find(&root, &name) {
-            Ok(action) => action,
-            Err(error) => return self.panel_error(format!("{error:#}")),
         };
         let Some(input) = action.inputs.get(values.len()) else {
             return self.run_action_job(name, values);
@@ -85,13 +109,9 @@ impl App {
     }
 
     fn next_action_input(&mut self, name: String, values: Vec<(String, String)>) {
-        let root = match self.team_root() {
-            Ok(root) => root,
+        let action = match self.find_action(&name) {
+            Ok((_, action)) => action,
             Err(error) => return self.panel_error(error),
-        };
-        let action = match actions::find(&root, &name) {
-            Ok(action) => action,
-            Err(error) => return self.panel_error(format!("{error:#}")),
         };
         match action.inputs.get(values.len()) {
             Some(input) => {
@@ -114,8 +134,8 @@ impl App {
     }
 
     fn run_action_job(&mut self, name: String, values: Vec<(String, String)>) {
-        let root = match self.team_root() {
-            Ok(root) => root,
+        let (root, action) = match self.find_action(&name) {
+            Ok(found) => found,
             Err(error) => return self.panel_error(error),
         };
         let mut panel = Panel::new("Action", "");
@@ -123,10 +143,7 @@ impl App {
         self.panel = Some(panel);
         let given = values.into_iter().filter(|(_, v)| !v.is_empty()).collect();
         self.spawn_job(move |_, _| {
-            let result = actions::find(&root, &name)
-                .and_then(|action| {
-                    crate::trace::run_action(&root, &action, &given, &llm::Cancel::default())
-                })
+            let result = crate::trace::run_action(&root, &action, &given, &llm::Cancel::default())
                 .map_err(|e| format!("{e:#}"));
             Job::Action(name, result)
         });

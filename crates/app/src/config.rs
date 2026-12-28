@@ -276,6 +276,9 @@ impl AgentSection {
 }
 
 pub(crate) fn dir() -> Option<PathBuf> {
+    if let Some(home) = std::env::var_os("ARGUS_HOME").filter(|h| !h.is_empty()) {
+        return Some(PathBuf::from(home));
+    }
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
     Some(Path::new(&home).join(".argus"))
 }

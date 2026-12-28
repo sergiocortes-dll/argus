@@ -4,7 +4,11 @@ type cd '{home}/teams/acme'
 key enter
 wait-blocks 1
 key ctrl+shift+a
-expect No actions yet
+expect worktree.new
+expect task.new
+type task.list
+key enter
+wait-for ✓ task.list passed
 key escape
 type Set-Content actions/hello.ps1 'Write-Output "hello $env:ARGUS_INPUT_WHO"; Write-Output "mode $env:ARGUS_INPUT_MODE"'
 key enter
