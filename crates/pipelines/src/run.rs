@@ -212,6 +212,34 @@ pub fn reject(state: &mut State, pipeline: &Pipeline, feedback: Option<&str>) ->
     Ok(())
 }
 
+pub fn reopen(state: &mut State, pipeline: &Pipeline, feedback: &str) -> Result<String> {
+    if state.status != Status::Done {
+        bail!(
+            "pipeline run {} has not finished; decide at its gate instead",
+            state.id
+        );
+    }
+    let feedback = feedback.trim();
+    if feedback.is_empty() {
+        bail!("there is no feedback to send back");
+    }
+    let target = pipeline
+        .stages
+        .iter()
+        .rev()
+        .find_map(|s| s.back.clone())
+        .context("this pipeline has no stage that takes feedback (a gated stage with back)")?;
+    state.next = pipeline
+        .stages
+        .iter()
+        .position(|s| s.name == target)
+        .context("the back stage no longer exists")?;
+    state.vars.insert("feedback".into(), feedback.to_string());
+    state.status = Status::Running;
+    state.reason = None;
+    Ok(target)
+}
+
 const FEEDBACK: &str =
     "\n\nYour previous attempt at this stage was reviewed and sent back. Address this feedback:\n";
 

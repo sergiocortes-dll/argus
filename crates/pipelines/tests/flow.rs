@@ -103,6 +103,22 @@ fn tekus_template_runs_with_gates_feedback_and_saves() {
     assert_eq!(store.load(&state.id).unwrap(), state);
     assert_eq!(store.list().len(), 1);
     assert!(pipelines::approve(&mut state).is_err());
+
+    assert!(pipelines::reopen(&mut state, &pipeline, "  ").is_err());
+    assert_eq!(
+        pipelines::reopen(&mut state, &pipeline, "- ana: rename x").unwrap(),
+        "implement"
+    );
+    assert!(pipelines::reopen(&mut state, &pipeline, "again").is_err());
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    let last = exec
+        .prompts
+        .iter()
+        .rev()
+        .find(|p| p.0 == "implement")
+        .unwrap();
+    assert!(last.1.contains("- ana: rename x"));
+    assert_eq!(state.waiting_on(&pipeline).unwrap().name, "review");
     fs::remove_dir_all(&root).unwrap();
 }
 

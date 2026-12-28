@@ -16,6 +16,14 @@ pub struct Issue {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewComment {
+    pub author: String,
+    pub path: Option<String>,
+    pub line: Option<u64>,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequest {
     pub repo: String,
     pub title: String,
@@ -58,7 +66,37 @@ pub struct Delivered {
     pub repo: RepoName,
     pub branch: Branch,
     pub committed: bool,
+    pub opened: bool,
     pub url: String,
+}
+
+pub fn pull_request_number(url: &str) -> Option<&str> {
+    url.trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
+pub fn fetch_review(
+    store: &impl TeamStore,
+    credentials: &impl Credentials,
+    hosts: &impl Hosts,
+    team: &TeamName,
+    repo: &str,
+    number: &str,
+) -> Result<Vec<ReviewComment>> {
+    let (_, loaded) = open_team(store, team)?;
+    let repository = loaded
+        .repositories()
+        .iter()
+        .find(|r| r.name.as_str() == repo)
+        .with_context(|| format!("team {team} has no repository {repo}"))?;
+    let number = number.trim().trim_start_matches('#');
+    if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) {
+        bail!("{number:?} is not a pull request number");
+    }
+    let slug = repo_name_from_url(&repository.url).unwrap_or(repo);
+    host_for(&loaded, credentials, hosts)?.review_comments(slug, number)
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {
@@ -113,20 +151,29 @@ pub fn deliver(
             repository.base_branch
         );
     }
+    let slug = repo_name_from_url(&repository.url)
+        .unwrap_or(repository.name.as_str())
+        .to_string();
+    let existing = host.find_pull_request(&slug, worktree.branch.as_str())?;
     git.push(cmd.dir, &worktree.branch)?;
-    let url = host.open_pull_request(&PullRequest {
-        repo: repo_name_from_url(&repository.url)
-            .unwrap_or(repository.name.as_str())
-            .to_string(),
-        title: title.to_string(),
-        body: cmd.body.trim().to_string(),
-        source: worktree.branch.to_string(),
-        target: repository.base_branch.to_string(),
-    })?;
+    let (url, opened) = match existing {
+        Some(url) => (url, false),
+        None => (
+            host.open_pull_request(&PullRequest {
+                repo: slug,
+                title: title.to_string(),
+                body: cmd.body.trim().to_string(),
+                source: worktree.branch.to_string(),
+                target: repository.base_branch.to_string(),
+            })?,
+            true,
+        ),
+    };
     Ok(Delivered {
         repo: worktree.repo.clone(),
         branch: worktree.branch.clone(),
         committed,
+        opened,
         url,
     })
 }
@@ -223,7 +270,7 @@ mod tests {
             body: "done",
         };
         let delivered = deliver(&store, &git, &credentials, &hosts, cmd).unwrap();
-        assert!(delivered.committed);
+        assert!(delivered.committed && delivered.opened);
         assert_eq!(
             delivered.url,
             "https://host/api-server/pull/feature/TSK-1->main"
@@ -276,6 +323,40 @@ mod tests {
         };
         assert!(deliver(&store, &git, &credentials, &hosts, untitled).is_err());
         assert!(!git.log.borrow().iter().any(|l| l.starts_with("push")));
+    }
+
+    #[test]
+    fn a_second_delivery_reuses_the_open_pull_request() {
+        let (store, git, credentials, mut hosts, team, dir) = team_with_worktree();
+        hosts.open_pr = Some("https://host/api-server/pull/4".into());
+        git.repos.borrow_mut().insert(dir.clone(), "dirty".into());
+        let cmd = Deliver {
+            team: &team,
+            dir: &dir,
+            title: "fix review",
+            body: "",
+        };
+        let delivered = deliver(&store, &git, &credentials, &hosts, cmd).unwrap();
+        assert!(!delivered.opened);
+        assert_eq!(delivered.url, "https://host/api-server/pull/4");
+        assert!(git.log.borrow().last().unwrap().starts_with("push "));
+    }
+
+    #[test]
+    fn review_comments_and_numbers() {
+        let (store, _, credentials, hosts, team, _) = team_with_worktree();
+        let comments = fetch_review(&store, &credentials, &hosts, &team, "api", "4").unwrap();
+        assert_eq!(comments[0].body, "rename this in api-server #4");
+        assert!(fetch_review(&store, &credentials, &hosts, &team, "api", "x").is_err());
+        assert_eq!(
+            pull_request_number("https://github.com/a/b/pull/12"),
+            Some("12")
+        );
+        assert_eq!(
+            pull_request_number("https://bitbucket.org/a/b/pull-requests/9/"),
+            Some("9")
+        );
+        assert_eq!(pull_request_number("https://x/y"), None);
     }
 
     #[test]

@@ -10,7 +10,10 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use teams_domain::{Branch, Team, TeamName};
 
-pub use delivery::{Deliver, Delivered, Issue, PullRequest, deliver, fetch_issue};
+pub use delivery::{
+    Deliver, Delivered, Issue, PullRequest, ReviewComment, deliver, fetch_issue, fetch_review,
+    pull_request_number,
+};
 pub use providers::{
     ConnectGit, Credential, Credentials, Hosts, Remote, RemoteRepo, RepoHost,
     add_remote_repository, connect_git, credential_key, disconnect_git, find_remote, host_for,

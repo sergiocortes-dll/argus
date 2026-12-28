@@ -40,12 +40,12 @@ const USAGE: &str = "usage:
   argus task list | new <id> <title...> --type <type> [--sprint <sprint>] | close <id>
   argus worktree list | new <task> <repo> [--branch <branch>] [--reuse] | rm <task> <repo> [--force]
   argus git status | disconnect | connect <github|bitbucket> <workspace> [--user <email>] [--branch <base>]
-  argus git issue <repo> <number> | deliver <worktree> --title <title> [--body <text>]
+  argus git issue <repo> <number> | review <repo> <pr> | deliver <worktree> --title <title> [--body <text>]
   argus agent key <profile> | forget <profile> | run <instruction...> [--cwd <dir>]
   argus runs list | show <id>
   argus action list | run <name> [input=value...]
   argus pipeline list | init <generic|tekus> | start <name> [input=value...] [--issue <repo>#<n>] -- [instruction...]
-  argus pipeline status [<run>] | approve <run> | reject <run> [feedback...]
+  argus pipeline status [<run>] | approve <run> | reject <run> [feedback...] | review <run>
   git connect reads the token from ARGUS_GIT_TOKEN or the first line of stdin;
   agent key reads the API key from ARGUS_AGENT_KEY or the first line of stdin;
   Bitbucket API tokens need --user <Atlassian account email>.
@@ -93,6 +93,25 @@ fn commit_message(title: &str, body: &str) -> (String, String) {
         .collect::<Vec<_>>()
         .join("\n\n");
     (short, body)
+}
+
+fn review_feedback(comments: &[teams_application::ReviewComment]) -> String {
+    comments
+        .iter()
+        .map(|c| {
+            let at = match (&c.path, c.line) {
+                (Some(path), Some(line)) => format!(" ({path}:{line})"),
+                (Some(path), None) => format!(" ({path})"),
+                _ => String::new(),
+            };
+            format!(
+                "- {}{at}: {}",
+                c.author,
+                c.body.trim().replace('\n', "\n  ")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn emit_output(key: &str, value: &str) -> Result<()> {
@@ -482,6 +501,45 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
             pipelines::advance(&runs, &definition, &mut state, &mut exec)?;
             crate::pipeline::report(&definition, &state)?;
         }
+        ["pipeline", "review", id] => {
+            let name = team()?;
+            let root = store.root(&name)?.context("team has no root")?;
+            let runs = pipelines::RunStore::new(&root);
+            let mut state = runs.load(id)?;
+            let definition = pipelines::find(&root, &state.pipeline)?;
+            let (Some(url), Some(repo)) = (state.vars.get("pr_url"), state.vars.get("pr_repo"))
+            else {
+                bail!("pipeline run {id} has not delivered a pull request");
+            };
+            let number = teams_application::pull_request_number(url)
+                .with_context(|| format!("cannot read the pull request number from {url}"))?;
+            let comments = teams_application::fetch_review(
+                &store,
+                &env.secrets,
+                &env.hosts,
+                &name,
+                repo,
+                number,
+            )?;
+            if comments.is_empty() {
+                println!("No open review comments on {url}");
+                return Ok(());
+            }
+            let feedback = format!("Review comments on {url}:\n{}", review_feedback(&comments));
+            let target = pipelines::reopen(&mut state, &definition, &feedback)?;
+            runs.save(&state)?;
+            println!("sent {} review comment(s) back to {target}", comments.len());
+            let settings = load_settings()?;
+            let team_name = name.to_string();
+            let mut exec = crate::pipeline::Exec {
+                settings: &settings,
+                env,
+                team: &team_name,
+                root: &root,
+            };
+            pipelines::advance(&runs, &definition, &mut state, &mut exec)?;
+            crate::pipeline::report(&definition, &state)?;
+        }
         ["pipeline", "status"] => {
             let name = team()?;
             let root = store.root(&name)?.context("team has no root")?;
@@ -541,6 +599,22 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                 issue.id, issue.title, issue.url, issue.body
             );
         }
+        ["git", "review", repo, pr] => {
+            let name = team()?;
+            let number = teams_application::pull_request_number(pr).unwrap_or(pr);
+            let comments = teams_application::fetch_review(
+                &store,
+                &env.secrets,
+                &env.hosts,
+                &name,
+                repo,
+                number,
+            )?;
+            if comments.is_empty() {
+                println!("No open review comments on {repo}#{number}");
+            }
+            println!("{}", review_feedback(&comments));
+        }
         ["git", "deliver", dir] => {
             let name = team()?;
             let dir = plain(
@@ -565,13 +639,19 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                 },
             )?;
             emit_output("pr_url", &delivered.url)?;
+            emit_output("pr_repo", delivered.repo.as_str())?;
             let committed = if delivered.committed {
                 "committed, "
             } else {
                 ""
             };
+            let verb = if delivered.opened {
+                "opened"
+            } else {
+                "updated"
+            };
             println!(
-                "{committed}pushed {} and opened {}",
+                "{committed}pushed {} and {verb} {}",
                 delivered.branch, delivered.url
             );
         }
@@ -801,6 +881,21 @@ mod tests {
         let (given, instruction) = pipeline_args(&parsed.words[3..]).unwrap();
         assert_eq!(given["a"], "1");
         assert_eq!(instruction, "use --force x");
+    }
+
+    #[test]
+    fn review_comments_become_feedback_lines() {
+        let comment = |path: Option<&str>, line, body: &str| teams_application::ReviewComment {
+            author: "ana".into(),
+            path: path.map(str::to_string),
+            line,
+            body: body.into(),
+        };
+        let text = review_feedback(&[
+            comment(Some("src/a.rs"), Some(4), "rename\nthis"),
+            comment(None, None, "add tests"),
+        ]);
+        assert_eq!(text, "- ana (src/a.rs:4): rename\n  this\n- ana: add tests");
     }
 
     #[test]

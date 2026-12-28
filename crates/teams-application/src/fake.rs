@@ -175,6 +175,7 @@ impl Credentials for FakeCredentials {
 pub(crate) struct FakeHosts {
     pub token: String,
     pub repos: Vec<RemoteRepo>,
+    pub open_pr: Option<String>,
 }
 
 impl FakeHosts {
@@ -182,6 +183,7 @@ impl FakeHosts {
         Self {
             token: token.to_owned(),
             repos: Vec::new(),
+            open_pr: None,
         }
     }
 }
@@ -189,6 +191,7 @@ impl FakeHosts {
 struct FakeHost {
     valid: bool,
     repos: Vec<RemoteRepo>,
+    open_pr: Option<String>,
 }
 
 impl RepoHost for FakeHost {
@@ -221,6 +224,21 @@ impl RepoHost for FakeHost {
             pr.repo, pr.source, pr.target
         ))
     }
+
+    fn find_pull_request(&self, _repo: &str, _source: &str) -> Result<Option<String>> {
+        self.verify()?;
+        Ok(self.open_pr.clone())
+    }
+
+    fn review_comments(&self, repo: &str, number: &str) -> Result<Vec<crate::ReviewComment>> {
+        self.verify()?;
+        Ok(vec![crate::ReviewComment {
+            author: "ana".into(),
+            path: Some("src/lib.rs".into()),
+            line: Some(3),
+            body: format!("rename this in {repo} #{number}"),
+        }])
+    }
 }
 
 impl Hosts for FakeHosts {
@@ -233,6 +251,7 @@ impl Hosts for FakeHosts {
         Ok(Box::new(FakeHost {
             valid: credential.token == self.token,
             repos: self.repos.clone(),
+            open_pr: self.open_pr.clone(),
         }))
     }
 }

@@ -1,7 +1,9 @@
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use teams_application::{Credential, Hosts, Issue, PullRequest, RemoteRepo, RepoHost};
+use teams_application::{
+    Credential, Hosts, Issue, PullRequest, RemoteRepo, RepoHost, ReviewComment,
+};
 use teams_domain::GitProvider;
 
 use crate::http::{Auth, Http, Response, check_workspace, same_origin, strip_userinfo};
@@ -128,6 +130,48 @@ impl Bitbucket {
 impl RepoHost for Bitbucket {
     fn verify(&self) -> Result<()> {
         self.get(&self.first_page(1)).map(drop)
+    }
+
+    fn find_pull_request(&self, repo: &str, source: &str) -> Result<Option<String>> {
+        let filter = format!("source.branch.name=\"{source}\" AND state=\"OPEN\"");
+        let url = format!(
+            "{}/repositories/{}/{}/pullrequests?q={}",
+            self.api,
+            self.workspace,
+            slug(repo)?,
+            query(&filter)
+        );
+        let page: Value =
+            serde_json::from_str(&self.get(&url)?.body).context("unexpected Bitbucket answer")?;
+        Ok(page["values"][0]["links"]["html"]["href"]
+            .as_str()
+            .map(str::to_owned))
+    }
+
+    fn review_comments(&self, repo: &str, n: &str) -> Result<Vec<ReviewComment>> {
+        let url = format!(
+            "{}/repositories/{}/{}/pullrequests/{}/comments?pagelen=100",
+            self.api,
+            self.workspace,
+            slug(repo)?,
+            number(n)?
+        );
+        let page: Value =
+            serde_json::from_str(&self.get(&url)?.body).context("unexpected Bitbucket answer")?;
+        Ok(page["values"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|c| c["deleted"] != true && c["resolution"].is_null())
+            .filter_map(|c| {
+                comment(
+                    &c["user"]["display_name"],
+                    &c["inline"]["path"],
+                    &c["inline"]["to"],
+                    &c["content"]["raw"],
+                )
+            })
+            .collect())
     }
 
     fn issue(&self, repo: &str, id: &str) -> Result<Issue> {
@@ -263,6 +307,35 @@ fn slug(repo: &str) -> Result<&str> {
     Ok(repo)
 }
 
+fn query(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+fn number(n: &str) -> Result<&str> {
+    if n.is_empty() || !n.chars().all(|c| c.is_ascii_digit()) {
+        bail!("{n:?} is not a pull request number");
+    }
+    Ok(n)
+}
+
+fn comment(author: &Value, path: &Value, line: &Value, body: &Value) -> Option<ReviewComment> {
+    let body = text(body);
+    (!body.trim().is_empty()).then(|| ReviewComment {
+        author: text(author),
+        path: path.as_str().map(str::to_owned),
+        line: line.as_u64(),
+        body,
+    })
+}
+
 fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
@@ -282,9 +355,72 @@ fn next_link(header: Option<&str>) -> Option<String> {
     })
 }
 
+impl GitHub {
+    fn json(&self, url: &str) -> Result<Value> {
+        serde_json::from_str(&self.get(url)?.body).context("unexpected GitHub answer")
+    }
+}
+
 impl RepoHost for GitHub {
     fn verify(&self) -> Result<()> {
         self.get(&format!("{}/user", self.api)).map(drop)
+    }
+
+    fn find_pull_request(&self, repo: &str, source: &str) -> Result<Option<String>> {
+        let url = format!(
+            "{}/repos/{}/{}/pulls?state=open&head={}",
+            self.api,
+            self.workspace,
+            slug(repo)?,
+            query(&format!("{}:{source}", self.workspace))
+        );
+        Ok(self.json(&url)?[0]["html_url"].as_str().map(str::to_owned))
+    }
+
+    fn review_comments(&self, repo: &str, n: &str) -> Result<Vec<ReviewComment>> {
+        let base = format!("{}/repos/{}/{}", self.api, self.workspace, slug(repo)?);
+        let n = number(n)?;
+        let mut found = Vec::new();
+        for review in self
+            .json(&format!("{base}/pulls/{n}/reviews?per_page=100"))?
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            found.extend(comment(
+                &review["user"]["login"],
+                &Value::Null,
+                &Value::Null,
+                &review["body"],
+            ));
+        }
+        for c in self
+            .json(&format!("{base}/pulls/{n}/comments?per_page=100"))?
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            found.extend(comment(
+                &c["user"]["login"],
+                &c["path"],
+                &c["line"],
+                &c["body"],
+            ));
+        }
+        for c in self
+            .json(&format!("{base}/issues/{n}/comments?per_page=100"))?
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            found.extend(comment(
+                &c["user"]["login"],
+                &Value::Null,
+                &Value::Null,
+                &c["body"],
+            ));
+        }
+        Ok(found)
     }
 
     fn issue(&self, repo: &str, id: &str) -> Result<Issue> {
@@ -529,6 +665,69 @@ mod tests {
             ("Login fails", "Steps")
         );
         assert!(host.issue("../x", "7").is_err());
+    }
+
+    #[test]
+    fn github_finds_open_pull_requests_and_gathers_review_comments() {
+        let (base, requests) = serve(|_| {
+            vec![
+                ok(r#"[{"html_url":"https://github.com/acme/api/pull/3"}]"#),
+                ok(
+                    r#"[{"user":{"login":"ana"},"body":"Please add tests"},{"user":{"login":"bo"},"body":""}]"#,
+                ),
+                ok(r#"[{"user":{"login":"ana"},"path":"src/a.rs","line":4,"body":"rename"}]"#),
+                ok(r#"[{"user":{"login":"cy"},"body":"looks close"}]"#),
+            ]
+        });
+        let host = github(&base);
+        assert_eq!(
+            host.find_pull_request("api", "feature/x")
+                .unwrap()
+                .as_deref(),
+            Some("https://github.com/acme/api/pull/3")
+        );
+        assert_eq!(
+            requests.recv().unwrap().line,
+            "GET /repos/acme/api/pulls?state=open&head=acme%3Afeature%2Fx HTTP/1.1"
+        );
+        let comments = host.review_comments("api", "3").unwrap();
+        let bodies: Vec<&str> = comments.iter().map(|c| c.body.as_str()).collect();
+        assert_eq!(bodies, ["Please add tests", "rename", "looks close"]);
+        assert_eq!(
+            (comments[1].path.as_deref(), comments[1].line),
+            (Some("src/a.rs"), Some(4))
+        );
+        assert!(host.review_comments("api", "3/../x").is_err());
+    }
+
+    #[test]
+    fn bitbucket_finds_pull_requests_and_skips_resolved_comments() {
+        let (base, requests) = serve(|_| {
+            vec![
+                ok(r#"{"values":[]}"#),
+                ok(
+                    r#"{"values":[{"user":{"display_name":"Ana"},"content":{"raw":"fix null"},"inline":{"path":"a.cs","to":9}},{"user":{"display_name":"Bo"},"content":{"raw":"done"},"resolution":{"type":"resolved"}},{"user":{"display_name":"Cy"},"content":{"raw":"x"},"deleted":true}]}"#,
+                ),
+            ]
+        });
+        let host = bitbucket(&base);
+        assert_eq!(
+            host.find_pull_request("ark_db", "feature/TSK-2").unwrap(),
+            None
+        );
+        assert!(
+            requests
+                .recv()
+                .unwrap()
+                .line
+                .contains("q=source.branch.name%3D%22feature%2FTSK-2%22")
+        );
+        let comments = host.review_comments("ark_db", "9").unwrap();
+        assert_eq!(comments.len(), 1);
+        assert_eq!(
+            (comments[0].author.as_str(), comments[0].line),
+            ("Ana", Some(9))
+        );
     }
 
     #[test]
