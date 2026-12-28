@@ -2,6 +2,7 @@
 
 mod actions_ui;
 mod agent_ui;
+mod approval;
 mod bench;
 mod blocks;
 mod builtins;

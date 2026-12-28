@@ -637,8 +637,38 @@ impl App {
             let trace = Rc::new(RefCell::new(Trace::new(recorder)));
             trace.borrow_mut().user(&prompt);
             let run = trace.borrow().id();
+            let approvals = if matches!(backend, Backend::Cli(_)) {
+                let asker = proxy.clone();
+                let stop = cancel.clone();
+                crate::approval::Channel::open(Box::new(move |approval: &Approval| {
+                    let (sender, receiver) = mpsc::channel();
+                    if asker
+                        .send_event(AppEvent::Agent(id, AgentMsg::Ask(approval.clone(), sender)))
+                        .is_err()
+                    {
+                        return false;
+                    }
+                    loop {
+                        match receiver.recv_timeout(Duration::from_millis(100)) {
+                            Ok(answer) => break answer,
+                            Err(mpsc::RecvTimeoutError::Timeout) if !stop.cancelled() => {}
+                            Err(_) => break false,
+                        }
+                    }
+                }))
+                .map_err(|error| log::warn!("approvals: {error:#}"))
+                .ok()
+            } else {
+                None
+            };
+            let record_approvals = |trace: &RefCell<Trace>| {
+                for (approval, allowed) in approvals.iter().flat_map(|c| c.decisions()) {
+                    trace.borrow_mut().approval(&approval, allowed);
+                }
+            };
             let events = proxy.clone();
             let mut on = |event: AgentEvent| {
+                record_approvals(&trace);
                 trace.borrow_mut().event(&event);
                 let _ = events.send_event(AppEvent::Agent(id, AgentMsg::Event(event)));
             };
@@ -674,12 +704,15 @@ impl App {
                         _ => None,
                     };
                     let prompt = briefing(&environment, &prompt);
-                    let mcp = match (&mcp_catalog, &team_name) {
+                    let mut mcp = match (&mcp_catalog, &team_name) {
                         (Some((home, catalog)), Some(team)) => {
                             crate::mcp::spec(home, team, run.as_deref(), &policy, catalog)
                         }
                         _ => None,
                     };
+                    if let (Some(mcp), Some(channel)) = (&mut mcp, &approvals) {
+                        mcp.env.extend(channel.env());
+                    }
                     let request = engines::Request {
                         prompt: &prompt,
                         system: &system,
@@ -692,6 +725,7 @@ impl App {
                     (finish.outcome, finish.session.map(Session::Engine))
                 }
             };
+            record_approvals(&trace);
             if let Ok(trace) = Rc::try_unwrap(trace) {
                 trace.into_inner().finish(&result);
             }

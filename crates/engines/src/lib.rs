@@ -58,6 +58,7 @@ pub struct McpServer {
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
     pub allowed: Vec<String>,
+    pub approve: bool,
 }
 
 #[derive(Debug)]
@@ -362,6 +363,7 @@ mod tests {
             args: vec!["mcp".into(), "serve".into()],
             env: vec![("ARGUS_HOME".into(), "/h".into())],
             allowed: vec!["verify".into()],
+            approve: true,
         };
         let request = Request {
             policy: &policy,
@@ -377,6 +379,10 @@ mod tests {
         );
         assert_eq!(config["mcpServers"]["argus"]["env"]["ARGUS_HOME"], "/h");
         assert!(line.contains(&"--strict-mcp-config".to_string()));
+        assert!(
+            line.join(" ")
+                .contains("--permission-prompt-tool mcp__argus__approve")
+        );
         assert!(line.contains(&"--allowedTools=Bash(cargo test:*),mcp__argus__verify".to_string()));
     }
 

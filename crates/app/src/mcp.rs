@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::path::Path;
 
-use agent::{Class, Decision, Policy};
+use agent::{Approval, Class, Decision, Policy};
 use anyhow::Result;
 use serde_json::{Value, json};
 
@@ -33,6 +33,7 @@ pub(crate) fn spec(
         command: exe.to_string_lossy().into_owned(),
         args,
         env: vec![("ARGUS_HOME".into(), home.to_string_lossy().into_owned())],
+        approve: true,
         allowed: catalog
             .iter()
             .filter(|a| policy.decide(Class::Action, &a.name) == Decision::Allow)
@@ -73,6 +74,9 @@ impl Server<'_> {
                 })),
                 "ping" => Ok(json!({})),
                 "tools/list" => Ok(json!({"tools": self.tools()})),
+                "tools/call" if request["params"]["name"] == APPROVE => {
+                    Ok(self.approve(&request["params"]["arguments"]))
+                }
                 "tools/call" => Ok(self.call(&request["params"])),
                 other => Err(json!({"code": -32601, "message": format!("unknown method {other}")})),
             };
@@ -85,8 +89,40 @@ impl Server<'_> {
         Ok(())
     }
 
+    fn approve(&self, args: &Value) -> Value {
+        let tool = args["tool_name"].as_str().unwrap_or("tool");
+        let input = &args["input"];
+        let (class, subject, preview) = classify(tool, input);
+        let verdict = match self.policy.decide(class, &subject) {
+            Decision::Allow => Ok(()),
+            Decision::Deny(reason) => Err(format!("the team policy denies it: {reason}")),
+            Decision::Ask => {
+                let approval = Approval {
+                    tool: tool.to_string(),
+                    subject: subject.clone(),
+                    preview,
+                };
+                match crate::approval::ask(&approval) {
+                    Ok(true) => Ok(()),
+                    Ok(false) => Err("the user declined it; do not retry it the same way".into()),
+                    Err(error) => Err(format!("it needs approval and {error:#}")),
+                }
+            }
+        };
+        let answer = match verdict {
+            Ok(()) => json!({"behavior": "allow", "updatedInput": input}),
+            Err(message) => json!({"behavior": "deny", "message": message}),
+        };
+        json!({"content": [{"type": "text", "text": answer.to_string()}]})
+    }
+
     fn tools(&self) -> Vec<Value> {
-        self.actions
+        let approve = json!({
+            "name": APPROVE,
+            "description": "Argus answers Claude Code's permission prompts with this tool; do not call it yourself.",
+            "inputSchema": {"type": "object", "properties": {"tool_name": {"type": "string"}, "input": {"type": "object"}}, "required": ["tool_name", "input"]},
+        });
+        std::iter::once(approve).chain(self.actions
             .iter()
             .map(|action| {
                 let properties: serde_json::Map<String, Value> = action
@@ -105,7 +141,7 @@ impl Server<'_> {
                     "description": format!("Team action {}: {} A vetted, deterministic script; prefer it over a shell command.", action.name, action.description),
                     "inputSchema": {"type": "object", "properties": properties, "required": required, "additionalProperties": false},
                 })
-            })
+            }))
             .collect()
     }
 
@@ -154,6 +190,45 @@ impl Server<'_> {
             }),
             Err(error) => failure(format!("{error:#}")),
         }
+    }
+}
+
+pub(crate) const APPROVE: &str = "approve";
+
+fn classify(tool: &str, input: &Value) -> (Class, String, Option<String>) {
+    let text = |key: &str| input[key].as_str().unwrap_or_default().to_string();
+    let clip = |text: String| -> String {
+        if text.chars().count() > 1500 {
+            format!("{}…", text.chars().take(1500).collect::<String>())
+        } else {
+            text
+        }
+    };
+    match tool {
+        "Bash" | "PowerShell" => (Class::Execute, text("command"), None),
+        "Write" => (Class::Write, text("file_path"), Some(clip(text("content")))),
+        "Edit" => (
+            Class::Write,
+            text("file_path"),
+            Some(clip(format!(
+                "- {}\n+ {}",
+                text("old_string"),
+                text("new_string")
+            ))),
+        ),
+        "MultiEdit" | "NotebookEdit" => (Class::Write, text("file_path"), None),
+        "Read" | "Glob" | "Grep" | "LS" => {
+            let target = ["file_path", "path", "pattern"]
+                .iter()
+                .map(|k| text(k))
+                .find(|t| !t.is_empty())
+                .unwrap_or_default();
+            (Class::ReadOutside, target, None)
+        }
+        other => match other.strip_prefix("mcp__argus__") {
+            Some(action) => (Class::Action, action.replace("__", "."), None),
+            None => (Class::Execute, format!("{other} {}", input), None),
+        },
     }
 }
 
@@ -223,8 +298,8 @@ mod tests {
         assert_eq!(replies[0]["result"]["serverInfo"]["name"], "argus");
         let tools = replies[1]["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["other", "say__hi"]);
-        assert_eq!(tools[1]["inputSchema"]["required"], json!(["who"]));
+        assert_eq!(names, ["approve", "other", "say__hi"]);
+        assert_eq!(tools[2]["inputSchema"]["required"], json!(["who"]));
         let ran = &replies[2]["result"];
         assert_eq!(ran["isError"], false);
         assert!(
@@ -241,6 +316,26 @@ mod tests {
                 .contains("allow_actions")
         );
         assert_eq!(replies[4]["error"]["code"], -32601);
+        let server = Server {
+            policy: Policy {
+                deny: vec!["secrets/".into()],
+                allow_commands: vec!["cargo test".into()],
+                ..Policy::default()
+            },
+            ..server
+        };
+        let ask = |tool: &str, input: Value| {
+            let reply = server.approve(&json!({"tool_name": tool, "input": input}));
+            serde_json::from_str::<Value>(reply["content"][0]["text"].as_str().unwrap()).unwrap()
+        };
+        let allowed = ask("Bash", json!({"command": "cargo test -q"}));
+        assert_eq!(allowed["behavior"], "allow");
+        assert_eq!(allowed["updatedInput"]["command"], "cargo test -q");
+        let denied = ask("Read", json!({"file_path": "C:/team/secrets/key"}));
+        assert_eq!(denied["behavior"], "deny");
+        assert!(denied["message"].as_str().unwrap().contains("policy"));
+        let headless = ask("Write", json!({"file_path": "a.txt", "content": "x"}));
+        assert!(headless["message"].as_str().unwrap().contains("headless"));
         let runs = runs::RunStore::new(&root).list();
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].parent.as_deref(), Some("parent-run"));

@@ -67,6 +67,9 @@ pub(crate) fn args(cmd: &mut Command, engine: &CliEngine, request: &Request) {
             serde_json::json!({"type": "stdio", "command": mcp.command, "args": mcp.args, "env": env}),
         );
     }
+    if request.mcp.is_some_and(|mcp| mcp.approve) {
+        cmd.args(["--permission-prompt-tool", "mcp__argus__approve"]);
+    }
     cmd.args([
         "--strict-mcp-config",
         "--mcp-config",
@@ -152,10 +155,7 @@ pub(crate) fn line(
             for denial in event["permission_denials"].as_array().into_iter().flatten() {
                 on(AgentEvent::Denied {
                     tool: denial["tool_name"].as_str().unwrap_or("tool").to_string(),
-                    reason: format!(
-                        "needs approval, which a headless engine cannot ask for: {}",
-                        subject(&denial["tool_input"])
-                    ),
+                    reason: format!("was not allowed: {}", subject(&denial["tool_input"])),
                 });
             }
             let usage = &event["usage"];

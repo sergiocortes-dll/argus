@@ -208,7 +208,8 @@ Goal: the developer plans and sends one instruction; agents do the rest inside t
 ### Phase 10 — Engines
 - F10-1 ✅ Engine port: any agent CLI is an engine (`crates/engines`): Claude Code (verified end to end), Codex (from its documented JSON events), or any command speaking plain text; the built-in agent over the Anthropic API or OpenAI-compatible servers stays. Argus keeps the team policy, the working folder and the trace. `argus agent run` runs one instruction headless.
 - F10-2 ✅ Team actions exposed to CLI engines as MCP tools (`argus mcp serve`), under the team policy and traced as child runs (Claude Code).
-- F10-4 Interactive approvals for CLI engines (Claude Code `--permission-prompt-tool` through the MCP server, answered from the overlay over local IPC); Codex MCP wiring.
+- F10-4 ✅ Interactive approvals for CLI engines: Claude Code's permission prompts go through the team policy and then to the overlay over a local, token-guarded channel.
+- F10-5 Codex MCP wiring; terminal approvals for `argus agent run` when attached to a terminal.
 - F10-3 Engine per role (a pipeline stage picks its profile).
 
 ### Phase 11 — Pipelines
