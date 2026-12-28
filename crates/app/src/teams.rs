@@ -248,6 +248,7 @@ impl App {
             Pick::Remotes => return self.open_remotes_panel(),
             Pick::Clone(repo) => return self.clone_remote(repo),
             Pick::Run(id) => return self.open_run(&id),
+            Pick::Action(name) => return self.pick_action(&name),
             Pick::Explain(text) => return self.panel_error(text),
             Pick::Open(dir) => {
                 if !dir.is_dir() {

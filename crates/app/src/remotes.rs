@@ -14,6 +14,7 @@ pub(crate) enum Job {
     Connected(Result<(), String>),
     Listed(Result<Vec<Remote>, String>),
     Cloned(Result<(String, String), String>),
+    Action(String, Result<crate::trace::ActionRun, String>),
 }
 
 fn flatten<T>(result: Result<T>) -> Result<T, String> {
@@ -39,7 +40,7 @@ fn remote_entry(remote: Remote) -> Entry {
 }
 
 impl App {
-    fn spawn_job(&mut self, work: impl FnOnce(&Env, &TeamName) -> Job + Send + 'static) {
+    pub(crate) fn spawn_job(&mut self, work: impl FnOnce(&Env, &TeamName) -> Job + Send + 'static) {
         let team = match self.teams.as_ref().map(|t| t.active_name()) {
             Some(Ok(team)) => team,
             Some(Err(e)) => return self.panel_error(format!("{e:#}")),
@@ -98,6 +99,9 @@ impl App {
     }
 
     pub(crate) fn submit(&mut self, ask: Ask, text: String) {
+        if let Ask::ActionInput(name, values) = ask {
+            return self.submit_action_input(name, values, text.trim().to_owned());
+        }
         let text = text.trim().to_owned();
         if text.is_empty() {
             return self.panel_error("type a value and press Enter".into());
@@ -118,6 +122,7 @@ impl App {
                 Ask::Token(provider, workspace, Some(text)),
                 "Bitbucket API token with the read:repository scope (Ctrl+V pastes)",
             ),
+            Ask::ActionInput(..) => {}
             Ask::Token(provider, workspace, user) => {
                 let mut panel = Panel::new("Git provider", format!("Connecting to {provider}…"));
                 panel.note = Some(format!("{provider} {workspace}"));
@@ -205,6 +210,7 @@ impl App {
                     }
                 }
             }
+            Job::Action(name, result) => self.action_done(&name, result),
             Job::Connected(Err(e)) | Job::Listed(Err(e)) | Job::Cloned(Err(e)) => {
                 panel.note = None;
                 panel.empty = "Nothing to show".into();

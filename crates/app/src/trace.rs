@@ -116,6 +116,7 @@ impl Trace {
     }
 }
 
+#[derive(Debug)]
 pub(crate) struct ActionRun {
     pub ok: bool,
     pub output: String,

@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod actions_ui;
 mod agent_ui;
 mod bench;
 mod blocks;
@@ -347,6 +348,10 @@ impl App {
             }
             Action::Runs => {
                 self.open_runs_panel();
+                false
+            }
+            Action::Actions => {
+                self.open_actions_panel();
                 false
             }
         };

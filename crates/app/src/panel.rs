@@ -19,6 +19,7 @@ pub(crate) enum Ask {
     Workspace(GitProvider),
     User(GitProvider, String),
     Token(GitProvider, String, Option<String>),
+    ActionInput(String, Vec<(String, String)>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +34,7 @@ pub(crate) enum Pick {
     Remotes,
     Clone(RemoteRepo),
     Run(String),
+    Action(String),
 }
 
 pub(crate) struct Prompt {

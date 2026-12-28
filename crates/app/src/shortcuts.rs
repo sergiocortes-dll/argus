@@ -23,6 +23,7 @@ pub(crate) enum Action {
     CopyCommand,
     Agent,
     Runs,
+    Actions,
 }
 
 const ACTIONS: &[(&str, Action)] = &[
@@ -47,6 +48,7 @@ const ACTIONS: &[(&str, Action)] = &[
     ("copy_command", Action::CopyCommand),
     ("agent", Action::Agent),
     ("runs", Action::Runs),
+    ("actions", Action::Actions),
 ];
 
 #[cfg(not(target_os = "macos"))]
@@ -72,6 +74,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("copy_command", "ctrl+alt+shift+c"),
     ("agent", "ctrl+space"),
     ("runs", "ctrl+shift+r"),
+    ("actions", "ctrl+shift+a"),
 ];
 
 #[cfg(target_os = "macos")]
@@ -97,6 +100,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("copy_command", "cmd+alt+c"),
     ("agent", "ctrl+space"),
     ("runs", "cmd+shift+r"),
+    ("actions", "cmd+shift+a"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

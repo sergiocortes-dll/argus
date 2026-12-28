@@ -1,0 +1,47 @@
+wait-for PS C:\
+cli team new acme
+type cd '{home}/teams/acme'
+key enter
+wait-blocks 1
+key ctrl+shift+a
+expect No actions yet
+key escape
+type Set-Content actions/hello.ps1 'Write-Output "hello $env:ARGUS_INPUT_WHO"; Write-Output "mode $env:ARGUS_INPUT_MODE"'
+key enter
+wait-blocks 2
+type Set-Content actions/hello.toml "description = 'Say hello'`nrun = 'hello.ps1'`n[[inputs]]`nname = 'who'`ndescription = 'Who to greet'`nrequired = true`n[[inputs]]`nname = 'mode'`ndefault = 'calm'"
+key enter
+wait-blocks 3
+type Set-Content actions/broken.ps1 'Write-Output boom; exit 4'
+key enter
+wait-blocks 4
+type Set-Content actions/broken.toml "description = 'Always fails'`nrun = 'broken.ps1'"
+key enter
+wait-blocks 5
+key ctrl+shift+a
+expect Actions ›
+expect hello              who mode         Say hello
+expect broken
+type hel
+key enter
+expect who: Who to greet
+key enter
+expect who is required
+type world
+key enter
+expect mode:  (Enter keeps calm)
+key enter
+wait-for ✓ hello passed
+expect hello world
+expect mode calm
+shot passed
+key enter
+wait-for replay; Enter starts a new conversation
+expect ✓ hello: exit code 0
+key escape
+key ctrl+shift+a
+type broken
+key enter
+wait-for ✗ broken failed
+expect boom
+shot failed
