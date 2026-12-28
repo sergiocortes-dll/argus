@@ -19,8 +19,9 @@ pub(crate) const COMMANDS: [&str; 10] = [
 ];
 const TOKEN_VAR: &str = "ARGUS_GIT_TOKEN";
 const AGENT_KEY_VAR: &str = "ARGUS_AGENT_KEY";
-const VALUED: [&str; 13] = [
+const VALUED: [&str; 14] = [
     "--user",
+    "--workspace",
     "--parent",
     "--body",
     "--issue",
@@ -39,13 +40,14 @@ const USAGE: &str = "usage:
   argus repo list | remote | add <url or remote name> [--name <name>] [--branch <base branch>]
   argus task list | new <id> <title...> --type <type> [--sprint <sprint>] | close <id>
   argus worktree list | new <task> <repo> [--branch <branch>] [--reuse] | rm <task> <repo> [--force]
-  argus git status | disconnect | connect <github|bitbucket> <workspace> [--user <email>] [--branch <base>]
+  argus git login [--workspace <owner>] | status | disconnect | connect <github|bitbucket> <workspace> [--user <email>] [--branch <base>]
   argus git issue <repo> <number> | review <repo> <pr> | deliver <worktree> --title <title> [--body <text>]
   argus agent key <profile> | forget <profile> | run <instruction...> [--cwd <dir>]
   argus runs list | show <id>
   argus action list | run <name> [input=value...]
   argus pipeline list | init <generic|tekus> | start <name> [input=value...] [--issue <repo>#<n>] -- [instruction...]
   argus pipeline status [<run>] | approve <run> | reject <run> [feedback...] | review <run>
+  git login signs in to GitHub in the browser and connects the team (workspace: your user);
   git connect reads the token from ARGUS_GIT_TOKEN or the first line of stdin;
   agent key reads the API key from ARGUS_AGENT_KEY or the first line of stdin;
   Bitbucket API tokens need --user <Atlassian account email>.
@@ -280,6 +282,25 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                 }
                 None => println!("Team {name} has no git provider"),
             }
+        }
+        ["git", "login"] => {
+            let name = team()?;
+            let login = crate::github::login_app()?;
+            let code = login.start()?;
+            println!(
+                "Open {} and enter the code {}",
+                code.verification_uri, code.user_code
+            );
+            crate::links::open(&code.verification_uri);
+            let connected = crate::github::finish(
+                env,
+                &name,
+                &login,
+                &code,
+                p.flags.get("--workspace").copied(),
+                &|| false,
+            )?;
+            println!("{connected}");
         }
         ["git", "connect", provider, workspace] => {
             let name = team()?;

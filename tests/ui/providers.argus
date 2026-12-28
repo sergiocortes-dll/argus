@@ -7,6 +7,7 @@ expect-not add a repository
 type connect
 key enter
 expect Git provider ›
+expect Sign in with GitHub (browser)
 type bit
 key enter
 expect bitbucket.org/<workspace>

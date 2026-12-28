@@ -31,6 +31,7 @@ pub(crate) enum Pick {
     Open(PathBuf),
     Explain(String),
     Connect,
+    GitHubLogin,
     Provider(GitProvider),
     Submit(Ask, String),
     Remotes,

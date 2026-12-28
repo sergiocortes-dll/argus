@@ -7,6 +7,7 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 pub(crate) enum Auth<'a> {
     Basic(&'a str, &'a str),
     Bearer(&'a str),
+    None,
 }
 
 pub(crate) struct Response {
@@ -36,10 +37,10 @@ impl Http {
     }
 
     pub fn get(&self, url: &str, auth: &Auth<'_>, headers: &[(&str, &str)]) -> Result<Response> {
-        let mut request = self
-            .agent
-            .get(url)
-            .header("Authorization", &authorization(auth));
+        let mut request = self.agent.get(url);
+        if let Some(value) = authorization(auth) {
+            request = request.header("Authorization", &value);
+        }
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
@@ -59,8 +60,10 @@ impl Http {
         let mut request = self
             .agent
             .post(url)
-            .header("Authorization", &authorization(auth))
             .header("Content-Type", "application/json");
+        if let Some(value) = authorization(auth) {
+            request = request.header("Authorization", &value);
+        }
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
@@ -71,10 +74,11 @@ impl Http {
     }
 }
 
-fn authorization(auth: &Auth<'_>) -> String {
+fn authorization(auth: &Auth<'_>) -> Option<String> {
     match auth {
-        Auth::Basic(user, token) => format!("Basic {}", base64(&format!("{user}:{token}"))),
-        Auth::Bearer(token) => format!("Bearer {token}"),
+        Auth::Basic(user, token) => Some(format!("Basic {}", base64(&format!("{user}:{token}")))),
+        Auth::Bearer(token) => Some(format!("Bearer {token}")),
+        Auth::None => None,
     }
 }
 

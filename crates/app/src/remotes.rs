@@ -12,6 +12,7 @@ use crate::{App, AppEvent};
 #[derive(Debug)]
 pub(crate) enum Job {
     Connected(Result<(), String>),
+    DeviceCode(Result<teams_infra::DeviceCode, String>),
     Listed(Result<Vec<Remote>, String>),
     Cloned(Result<(String, String), String>),
     Action(String, Result<crate::trace::ActionRun, String>),
@@ -74,16 +75,51 @@ impl App {
 
     pub(crate) fn open_connect_panel(&mut self) {
         let mut panel = Panel::new("Git provider", "");
-        panel.entries = [GitProvider::GitHub, GitProvider::Bitbucket]
-            .into_iter()
-            .map(|provider| Entry {
-                label: format!(" {provider}"),
-                search: provider.as_str().into(),
-                pick: Pick::Provider(provider),
-            })
-            .collect();
+        panel.entries = std::iter::once(Entry {
+            label: " Sign in with GitHub (browser)".into(),
+            search: "github sign in login browser".into(),
+            pick: Pick::GitHubLogin,
+        })
+        .chain(
+            [GitProvider::GitHub, GitProvider::Bitbucket]
+                .into_iter()
+                .map(|provider| Entry {
+                    label: format!(" {provider} with a token"),
+                    search: provider.as_str().into(),
+                    pick: Pick::Provider(provider),
+                }),
+        )
+        .collect();
         self.panel = Some(panel);
         self.pacer.mark_dirty();
+    }
+
+    pub(crate) fn start_github_login(&mut self) {
+        self.panel = Some(Panel::new("GitHub", "Asking GitHub for a sign-in code…"));
+        self.spawn_job(|_, _| {
+            Job::DeviceCode(flatten(
+                crate::github::login_app().and_then(|login| login.start()),
+            ))
+        });
+    }
+
+    fn wait_github_login(&mut self, code: teams_infra::DeviceCode) {
+        let mut panel = Panel::new("GitHub", "");
+        panel.note = Some(format!(
+            "Enter {} at {} (opened in your browser; the code is copied). Waiting…",
+            code.user_code, code.verification_uri
+        ));
+        self.panel = Some(panel);
+        self.clipboard.set(code.user_code.clone());
+        match &mut self.script {
+            Some(script) => script.opened.push(code.verification_uri.clone()),
+            None => crate::links::open(&code.verification_uri),
+        }
+        self.spawn_job(move |env, team| {
+            let result = crate::github::login_app()
+                .and_then(|login| crate::github::finish(env, team, &login, &code, None, &|| false));
+            Job::Connected(flatten(result.map(drop)))
+        });
     }
 
     pub(crate) fn pick_provider(&mut self, provider: GitProvider) {
@@ -204,6 +240,7 @@ impl App {
         self.pacer.mark_dirty();
         match job {
             Job::Connected(Ok(())) => self.open_remotes_panel(),
+            Job::DeviceCode(Ok(code)) => self.wait_github_login(code),
             Job::Listed(Ok(remotes)) => {
                 panel.empty = "The workspace has no repositories".into();
                 panel.entries = remotes.into_iter().map(remote_entry).collect();
@@ -225,7 +262,10 @@ impl App {
             Job::Action(name, result) => self.action_done(&name, result),
             Job::Pipeline(result) => self.pipeline_done(*result),
             Job::PipelineReopened(result) => self.pipeline_reopened(*result),
-            Job::Connected(Err(e)) | Job::Listed(Err(e)) | Job::Cloned(Err(e)) => {
+            Job::Connected(Err(e))
+            | Job::DeviceCode(Err(e))
+            | Job::Listed(Err(e))
+            | Job::Cloned(Err(e)) => {
                 panel.note = None;
                 panel.empty = "Nothing to show".into();
                 panel.error = Some(e);

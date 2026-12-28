@@ -243,6 +243,7 @@ impl App {
     pub(crate) fn pick(&mut self, pick: Pick) {
         let result = match pick {
             Pick::Connect => return self.open_connect_panel(),
+            Pick::GitHubLogin => return self.start_github_login(),
             Pick::Provider(provider) => return self.pick_provider(provider),
             Pick::Submit(ask, text) => return self.submit(ask, text),
             Pick::Remotes => return self.open_remotes_panel(),

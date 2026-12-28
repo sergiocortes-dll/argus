@@ -12,6 +12,7 @@ mod config;
 mod fake_llm;
 mod fake_provider;
 mod frame;
+mod github;
 mod headless;
 mod ime;
 mod layout;
