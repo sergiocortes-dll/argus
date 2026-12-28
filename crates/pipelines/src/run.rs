@@ -185,7 +185,12 @@ pub fn start(
 
 pub fn approve(state: &mut State) -> Result<()> {
     if state.status != Status::Waiting {
-        bail!("pipeline run {} is not waiting for approval", state.id);
+        bail!(
+            "pipeline run {} is {}, not waiting for approval; see argus pipeline status {}",
+            state.id,
+            format!("{:?}", state.status).to_lowercase(),
+            state.id
+        );
     }
     state.status = Status::Running;
     state.vars.remove("feedback");
@@ -194,7 +199,12 @@ pub fn approve(state: &mut State) -> Result<()> {
 
 pub fn reject(state: &mut State, pipeline: &Pipeline, feedback: Option<&str>) -> Result<()> {
     let Some(stage) = state.waiting_on(pipeline) else {
-        bail!("pipeline run {} is not waiting for approval", state.id);
+        bail!(
+            "pipeline run {} is {}, not waiting for approval; see argus pipeline status {}",
+            state.id,
+            format!("{:?}", state.status).to_lowercase(),
+            state.id
+        );
     };
     match (
         feedback.map(str::trim).filter(|f| !f.is_empty()),
