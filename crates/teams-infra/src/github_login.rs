@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::http::{Auth, Http};
 
@@ -52,12 +52,10 @@ impl GitHubLogin {
                 "this build has no GitHub sign-in app; set ARGUS_GITHUB_CLIENT_ID or connect with a token"
             );
         }
-        let body = json!({"client_id": self.client_id, "scope": GITHUB_SCOPE});
-        let response = self.http.post_json(
+        let response = self.http.post_form(
             &format!("{}/login/device/code", self.web),
-            &Auth::None,
             &ACCEPT,
-            &body,
+            &[("client_id", &self.client_id), ("scope", GITHUB_SCOPE)],
         )?;
         let answer: Value = serde_json::from_str(&response.body).unwrap_or(Value::Null);
         if !(200..300).contains(&response.status) || answer.get("error").is_some() {
@@ -85,16 +83,14 @@ impl GitHubLogin {
     }
 
     fn poll(&self, code: &DeviceCode) -> Result<Poll> {
-        let body = json!({
-            "client_id": self.client_id,
-            "device_code": code.device_code,
-            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-        });
-        let response = self.http.post_json(
+        let response = self.http.post_form(
             &format!("{}/login/oauth/access_token", self.web),
-            &Auth::None,
             &ACCEPT,
-            &body,
+            &[
+                ("client_id", &self.client_id),
+                ("device_code", &code.device_code),
+                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+            ],
         )?;
         let answer: Value =
             serde_json::from_str(&response.body).context("unexpected GitHub answer")?;
@@ -183,10 +179,7 @@ mod tests {
         assert_eq!(code.user_code, "ABCD-1234");
         let sent = requests.recv().unwrap();
         assert_eq!(sent.line, "POST /login/device/code HTTP/1.1");
-        assert_eq!(
-            serde_json::from_str::<Value>(&sent.body).unwrap(),
-            json!({"client_id": "cid", "scope": "repo"})
-        );
+        assert_eq!(sent.body, "client_id=cid&scope=repo");
         let token = login.wait(&code, &|| false).unwrap();
         assert_eq!(token, "gho_x");
         assert_eq!(login.login(&token).unwrap(), "octo");

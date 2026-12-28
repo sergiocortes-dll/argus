@@ -5,7 +5,7 @@ use teams_infra::{DeviceCode, FsTeamStore, GitHubLogin};
 
 use crate::teams::Env;
 
-const CLIENT_ID: &str = "";
+const CLIENT_ID: &str = "Ov23liCy0rYHEDesrk27";
 const CLIENT_ID_VAR: &str = "ARGUS_GITHUB_CLIENT_ID";
 
 pub(crate) fn login_app() -> Result<GitHubLogin> {

@@ -7,7 +7,6 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 pub(crate) enum Auth<'a> {
     Basic(&'a str, &'a str),
     Bearer(&'a str),
-    None,
 }
 
 pub(crate) struct Response {
@@ -50,6 +49,30 @@ impl Http {
         read(response)
     }
 
+    pub fn post_form(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        fields: &[(&str, &str)],
+    ) -> Result<Response> {
+        let body = fields
+            .iter()
+            .map(|(k, v)| format!("{}={}", form_encode(k), form_encode(v)))
+            .collect::<Vec<_>>()
+            .join("&");
+        let mut request = self
+            .agent
+            .post(url)
+            .header("Content-Type", "application/x-www-form-urlencoded");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response = request
+            .send(body)
+            .with_context(|| format!("cannot reach {}", origin(url)))?;
+        read(response)
+    }
+
     pub fn post_json(
         &self,
         url: &str,
@@ -74,11 +97,22 @@ impl Http {
     }
 }
 
+pub(crate) fn form_encode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 fn authorization(auth: &Auth<'_>) -> Option<String> {
     match auth {
         Auth::Basic(user, token) => Some(format!("Basic {}", base64(&format!("{user}:{token}")))),
         Auth::Bearer(token) => Some(format!("Bearer {token}")),
-        Auth::None => None,
     }
 }
 

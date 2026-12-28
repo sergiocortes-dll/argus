@@ -139,7 +139,7 @@ impl RepoHost for Bitbucket {
             self.api,
             self.workspace,
             slug(repo)?,
-            query(&filter)
+            crate::http::form_encode(&filter)
         );
         let page: Value =
             serde_json::from_str(&self.get(&url)?.body).context("unexpected Bitbucket answer")?;
@@ -307,18 +307,6 @@ fn slug(repo: &str) -> Result<&str> {
     Ok(repo)
 }
 
-fn query(value: &str) -> String {
-    value
-        .bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
-}
-
 fn number(n: &str) -> Result<&str> {
     if n.is_empty() || !n.chars().all(|c| c.is_ascii_digit()) {
         bail!("{n:?} is not a pull request number");
@@ -372,7 +360,7 @@ impl RepoHost for GitHub {
             self.api,
             self.workspace,
             slug(repo)?,
-            query(&format!("{}:{source}", self.workspace))
+            crate::http::form_encode(&format!("{}:{source}", self.workspace))
         );
         Ok(self.json(&url)?[0]["html_url"].as_str().map(str::to_owned))
     }
