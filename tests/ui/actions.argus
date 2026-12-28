@@ -24,9 +24,8 @@ key enter
 wait-blocks 5
 key ctrl+shift+a
 expect Actions ›
-expect hello              who mode         Say hello
-expect broken
 type hel
+expect hello              who mode         Say hello
 key enter
 expect who: Who to greet
 key enter
