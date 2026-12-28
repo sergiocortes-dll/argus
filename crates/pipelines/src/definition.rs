@@ -17,6 +17,8 @@ pub struct Input {
     #[serde(default)]
     pub required: bool,
     pub default: Option<String>,
+    #[serde(default)]
+    pub folder: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

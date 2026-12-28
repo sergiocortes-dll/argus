@@ -180,7 +180,10 @@ impl App {
                 if text.is_empty() {
                     return self.panel_error("type the instruction and press Enter".into());
                 }
-                let given = values.into_iter().filter(|(_, v)| !v.is_empty()).collect();
+                let mut given = values.into_iter().filter(|(_, v)| !v.is_empty()).collect();
+                if let Some(Ok((_, team))) = self.teams.as_ref().map(|t| t.active_team()) {
+                    crate::pipeline::resolve_folders(&root, &team, &pipeline, &mut given);
+                }
                 let runs = pipelines::RunStore::new(&root);
                 match pipelines::start(&runs, &pipeline, &root, &text, &given) {
                     Ok(state) => self.advance_pipeline(pipeline, state),

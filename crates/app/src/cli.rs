@@ -484,6 +484,8 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                     "give an instruction after the inputs (k=v ... -- <instruction>) or --issue <repo>#<n>"
                 );
             }
+            let mut given = given;
+            crate::pipeline::resolve_folders(&root, &store.load(&name)?, &definition, &mut given);
             let runs = pipelines::RunStore::new(&root);
             let mut state = pipelines::start(&runs, &definition, &root, &instruction, &given)?;
             state.vars.extend(extra);

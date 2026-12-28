@@ -515,6 +515,21 @@ impl App {
         self.redraw_now();
     }
 
+    fn reload_teams(&mut self) {
+        let Some(teams) = &mut self.teams else {
+            return;
+        };
+        let before = teams.active_name().ok();
+        if let Err(e) = teams.reload() {
+            log::error!("teams: {e:#}");
+            return;
+        }
+        if teams.active_name().ok() != before {
+            log::info!("active team changed outside this window");
+            self.pacer.mark_dirty();
+        }
+    }
+
     fn reload_config(&mut self) {
         let Some(path) = &self.config_path else {
             return;
@@ -885,7 +900,10 @@ impl ApplicationHandler<AppEvent> for App {
                 log::info!("pane {id} shell exited: {code:?}");
                 self.close_pane(id);
             }
-            AppEvent::ConfigChanged => self.reload_config(),
+            AppEvent::ConfigChanged => {
+                self.reload_config();
+                self.reload_teams();
+            }
             AppEvent::Job(id, job) => self.job_done(id, job),
             AppEvent::Agent(id, message) => self.agent_message(id, message),
         }

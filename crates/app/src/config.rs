@@ -367,7 +367,10 @@ pub(crate) fn watch(
     let handler = move |event: notify::Result<notify::Event>| {
         if let Ok(event) = event
             && !event.kind.is_access()
-            && event.paths.iter().any(|p| p.file_name() == Some(&name))
+            && event.paths.iter().any(|p| {
+                p.file_name() == Some(&name)
+                    || p.file_name() == Some(std::ffi::OsStr::new(teams_infra::REGISTRY_FILE))
+            })
         {
             let _ = tx.send(());
         }

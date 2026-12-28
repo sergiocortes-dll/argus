@@ -151,6 +151,31 @@ impl Executor for Exec<'_> {
     }
 }
 
+pub(crate) fn resolve_folders(
+    root: &Path,
+    team: &teams_domain::Team,
+    pipeline: &Pipeline,
+    given: &mut BTreeMap<String, String>,
+) {
+    for input in pipeline.inputs.iter().filter(|i| i.folder) {
+        let Some(value) = given.get_mut(&input.name) else {
+            continue;
+        };
+        if Path::new(value.as_str()).is_dir() {
+            continue;
+        }
+        let mut matches = team
+            .worktrees()
+            .iter()
+            .filter(|w| w.task.as_str().eq_ignore_ascii_case(value.trim()));
+        if let (Some(only), None) = (matches.next(), matches.next()) {
+            *value = teams_application::worktree_dir(root, &only.path)
+                .to_string_lossy()
+                .into_owned();
+        }
+    }
+}
+
 pub(crate) fn delivered_pr(state: &State) -> Option<(&str, &str)> {
     Some((
         state.vars.get("pr_url")?.as_str(),

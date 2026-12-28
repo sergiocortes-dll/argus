@@ -151,6 +151,12 @@ pub fn start(
             .or(input.default.as_ref())
         {
             Some(value) => {
+                if input.folder && !Path::new(value).is_dir() {
+                    bail!(
+                        "input {}: {value} is not a folder; give a worktree folder or a task id (argus worktree list)",
+                        input.name
+                    );
+                }
                 vars.insert(input.name.clone(), value.clone());
             }
             None if input.required => bail!("{} needs input {:?}", pipeline.name, input.name),

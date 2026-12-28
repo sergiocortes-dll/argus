@@ -133,7 +133,7 @@ fn a_failed_stage_stops_and_a_bare_reject_ends_the_run() {
     fs::write(pipelines::pipelines_dir(&root).join("generic.toml"), text).unwrap();
     let pipeline = pipelines::find(&root, "generic").unwrap();
     let store = RunStore::new(&root);
-    let given = BTreeMap::from([("workdir".to_string(), "/repo".to_string())]);
+    let given = BTreeMap::from([("workdir".to_string(), root.to_string_lossy().into_owned())]);
 
     let mut state = pipelines::start(&store, &pipeline, &root, "fix bug", &given).unwrap();
     let mut exec = Fake {
@@ -150,5 +150,24 @@ fn a_failed_stage_stops_and_a_bare_reject_ends_the_run() {
     pipelines::reject(&mut state, &pipeline, None).unwrap();
     assert_eq!(state.status, Status::Rejected);
     assert!(store.load("../escape").is_err());
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn folder_inputs_must_exist() {
+    let root = team("folder");
+    let (_, text) = pipelines::TEMPLATES
+        .iter()
+        .find(|(n, _)| *n == "generic")
+        .unwrap();
+    fs::create_dir_all(pipelines::pipelines_dir(&root)).unwrap();
+    fs::write(pipelines::pipelines_dir(&root).join("generic.toml"), text).unwrap();
+    let pipeline = pipelines::find(&root, "generic").unwrap();
+    let store = RunStore::new(&root);
+    let missing = BTreeMap::from([("workdir".to_string(), "<carpeta".to_string())]);
+    let error = pipelines::start(&store, &pipeline, &root, "x", &missing).unwrap_err();
+    assert!(format!("{error:#}").contains("is not a folder"));
+    let real = BTreeMap::from([("workdir".to_string(), root.to_string_lossy().into_owned())]);
+    assert!(pipelines::start(&store, &pipeline, &root, "x", &real).is_ok());
     fs::remove_dir_all(&root).unwrap();
 }

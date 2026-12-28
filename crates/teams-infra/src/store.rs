@@ -18,40 +18,44 @@ const FOLDERS: [&str; 7] = [
 const ENTRY: &str = "ARGUS.md";
 
 pub struct FsTeamStore {
-    registry: Registry,
+    home: PathBuf,
 }
 
 impl FsTeamStore {
     pub fn open(home: &Path) -> Result<Self> {
+        Registry::load(home)?;
         Ok(Self {
-            registry: Registry::load(home)?,
+            home: home.to_owned(),
         })
+    }
+
+    fn registry(&self) -> Result<Registry> {
+        Registry::load(&self.home)
     }
 }
 
 impl TeamStore for FsTeamStore {
     fn names(&self) -> Result<Vec<TeamName>> {
-        Ok(self.registry.names().cloned().collect())
+        Ok(self.registry()?.names().cloned().collect())
     }
 
     fn root(&self, name: &TeamName) -> Result<Option<PathBuf>> {
-        Ok(self.registry.root(name))
+        Ok(self.registry()?.root(name))
     }
 
     fn active(&self) -> Result<Option<TeamName>> {
-        Ok(self.registry.active().cloned())
+        Ok(self.registry()?.active().cloned())
     }
 
     fn set_active(&mut self, name: &TeamName) -> Result<()> {
-        let mut registry = self.registry.clone();
+        let mut registry = self.registry()?;
         registry.set_active(name)?;
         registry.save()?;
-        self.registry = registry;
         Ok(())
     }
 
     fn create(&mut self, team: &Team, root: Option<&Path>) -> Result<PathBuf> {
-        let mut registry = self.registry.clone();
+        let mut registry = self.registry()?;
         registry.insert(team.name().clone(), root)?;
         let root = registry
             .root(team.name())
@@ -62,13 +66,12 @@ impl TeamStore for FsTeamStore {
         scaffold(&root, team.name())?;
         save_team(&root, team)?;
         registry.save()?;
-        self.registry = registry;
         Ok(root)
     }
 
     fn save(&mut self, team: &Team) -> Result<()> {
         let root = self
-            .registry
+            .registry()?
             .root(team.name())
             .with_context(|| format!("no team {}", team.name()))?;
         save_team(&root, team)
@@ -76,7 +79,7 @@ impl TeamStore for FsTeamStore {
 
     fn load(&self, name: &TeamName) -> Result<Team> {
         let root = self
-            .registry
+            .registry()?
             .root(name)
             .with_context(|| format!("no team {name}"))?;
         let team = load_team(&root)?;
@@ -182,6 +185,19 @@ mod tests {
         std::fs::write(team_file(&personal), "name = \"other\"\n").unwrap();
         let mut store = FsTeamStore::open(&home).unwrap();
         assert!(switch_team(&mut store, "personal").is_err());
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn a_long_lived_store_keeps_teams_another_process_created() {
+        let home = home("shared");
+        let mut window = FsTeamStore::open(&home).unwrap();
+        create(&mut window, "first", None).unwrap();
+        let mut cli = FsTeamStore::open(&home).unwrap();
+        create(&mut cli, "demo", None).unwrap();
+        assert_eq!(window.names().unwrap().len(), 2);
+        switch_team(&mut window, "first").unwrap();
+        assert_eq!(FsTeamStore::open(&home).unwrap().names().unwrap().len(), 2);
         let _ = std::fs::remove_dir_all(home);
     }
 }

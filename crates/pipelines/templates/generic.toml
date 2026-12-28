@@ -2,8 +2,9 @@ description = "Plan, build and review one change in a folder; you approve the pl
 
 [[inputs]]
 name = "workdir"
-description = "Repository or worktree to change"
+description = "Worktree folder, or the id of a task with one worktree"
 required = true
+folder = true
 
 [[stages]]
 name = "plan"
