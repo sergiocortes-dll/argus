@@ -19,8 +19,9 @@ function global:prompt {
     "$text$e]133;B$b"
 }
 if (Get-Command PSConsoleHostReadLine -ErrorAction Ignore) {
+    $global:__argus.ReadLine = $function:PSConsoleHostReadLine
     function global:PSConsoleHostReadLine {
-        $line = [Microsoft.PowerShell.PSConsoleReadLine]::ReadLine($Host.Runspace, $ExecutionContext)
+        $line = & $global:__argus.ReadLine
         $global:__argus.Native = $global:LASTEXITCODE
         [Console]::Write("$($global:__argus.Esc)]133;C$($global:__argus.Bel)")
         $line
