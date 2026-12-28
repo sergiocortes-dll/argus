@@ -63,7 +63,13 @@ impl Git for GitCli {
         args.push("--".into());
         args.push(url.into());
         args.push(dest.as_os_str().to_owned());
-        self.run(None, args).map(drop)
+        self.run(None, args).map(drop).map_err(|error| {
+            if format!("{error:#}").contains("not found in upstream") {
+                error.context("the repository has no commits yet; add a first commit (a README is enough) and try again")
+            } else {
+                error
+            }
+        })
     }
 
     fn current_branch(&self, repo: &Path) -> Result<Branch> {
