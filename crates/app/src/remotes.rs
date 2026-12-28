@@ -16,6 +16,7 @@ pub(crate) enum Job {
     Cloned(Result<(String, String), String>),
     Action(String, Result<crate::trace::ActionRun, String>),
     Pipeline(Box<Result<(pipelines::Pipeline, pipelines::State), String>>),
+    PipelineReopened(Box<Result<(pipelines::Pipeline, pipelines::State), String>>),
 }
 
 fn flatten<T>(result: Result<T>) -> Result<T, String> {
@@ -223,6 +224,7 @@ impl App {
             }
             Job::Action(name, result) => self.action_done(&name, result),
             Job::Pipeline(result) => self.pipeline_done(*result),
+            Job::PipelineReopened(result) => self.pipeline_reopened(*result),
             Job::Connected(Err(e)) | Job::Listed(Err(e)) | Job::Cloned(Err(e)) => {
                 panel.note = None;
                 panel.empty = "Nothing to show".into();

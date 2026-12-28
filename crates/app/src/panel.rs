@@ -41,6 +41,7 @@ pub(crate) enum Pick {
     PipelineStart(String),
     PipelineApprove(String),
     PipelineReject(String),
+    PipelineReview(String),
 }
 
 pub(crate) struct Prompt {

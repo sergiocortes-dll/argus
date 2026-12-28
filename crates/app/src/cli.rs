@@ -95,25 +95,6 @@ fn commit_message(title: &str, body: &str) -> (String, String) {
     (short, body)
 }
 
-fn review_feedback(comments: &[teams_application::ReviewComment]) -> String {
-    comments
-        .iter()
-        .map(|c| {
-            let at = match (&c.path, c.line) {
-                (Some(path), Some(line)) => format!(" ({path}:{line})"),
-                (Some(path), None) => format!(" ({path})"),
-                _ => String::new(),
-            };
-            format!(
-                "- {}{at}: {}",
-                c.author,
-                c.body.trim().replace('\n', "\n  ")
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 fn emit_output(key: &str, value: &str) -> Result<()> {
     let Some(path) = std::env::var_os(actions::OUTPUT_VAR) else {
         return Ok(());
@@ -507,28 +488,14 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
             let runs = pipelines::RunStore::new(&root);
             let mut state = runs.load(id)?;
             let definition = pipelines::find(&root, &state.pipeline)?;
-            let (Some(url), Some(repo)) = (state.vars.get("pr_url"), state.vars.get("pr_repo"))
+            let Some((count, target)) =
+                crate::pipeline::reopen_with_review(env, &name, &definition, &mut state)?
             else {
-                bail!("pipeline run {id} has not delivered a pull request");
-            };
-            let number = teams_application::pull_request_number(url)
-                .with_context(|| format!("cannot read the pull request number from {url}"))?;
-            let comments = teams_application::fetch_review(
-                &store,
-                &env.secrets,
-                &env.hosts,
-                &name,
-                repo,
-                number,
-            )?;
-            if comments.is_empty() {
-                println!("No open review comments on {url}");
+                println!("No open review comments on the pull request");
                 return Ok(());
-            }
-            let feedback = format!("Review comments on {url}:\n{}", review_feedback(&comments));
-            let target = pipelines::reopen(&mut state, &definition, &feedback)?;
+            };
             runs.save(&state)?;
-            println!("sent {} review comment(s) back to {target}", comments.len());
+            println!("sent {count} review comment(s) back to {target}");
             let settings = load_settings()?;
             let team_name = name.to_string();
             let mut exec = crate::pipeline::Exec {
@@ -613,7 +580,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
             if comments.is_empty() {
                 println!("No open review comments on {repo}#{number}");
             }
-            println!("{}", review_feedback(&comments));
+            println!("{}", crate::pipeline::review_feedback(&comments));
         }
         ["git", "deliver", dir] => {
             let name = team()?;
@@ -891,7 +858,7 @@ mod tests {
             line,
             body: body.into(),
         };
-        let text = review_feedback(&[
+        let text = crate::pipeline::review_feedback(&[
             comment(Some("src/a.rs"), Some(4), "rename\nthis"),
             comment(None, None, "add tests"),
         ]);

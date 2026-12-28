@@ -83,6 +83,13 @@ impl App {
                 Pick::PipelineReject(state.id.clone()),
             ));
         }
+        if let (Status::Done, Some((url, _))) = (state.status, crate::pipeline::delivered_pr(state))
+        {
+            panel.entries.push(entry(
+                format!(" ↻ bring review comments from {url}"),
+                Pick::PipelineReview(state.id.clone()),
+            ));
+        }
         for record in &state.history {
             let mark = if record.ok { '✓' } else { '✗' };
             let label = format!(" {mark} {:<10} {}", record.stage, record.summary);
@@ -204,6 +211,36 @@ impl App {
         }
     }
 
+    pub(crate) fn review_pipeline(&mut self, id: &str) {
+        let (root, team) = match self.pipeline_team() {
+            Ok(found) => found,
+            Err(error) => return self.panel_error(error),
+        };
+        let id = id.to_string();
+        if let Some(panel) = &mut self.panel {
+            panel.note = Some("reading the pull request's review comments…".into());
+            panel.error = None;
+        }
+        self.pacer.mark_dirty();
+        self.spawn_job(move |env, _| {
+            let runs = pipelines::RunStore::new(&root);
+            let result = (|| {
+                let mut state = runs.load(&id)?;
+                let pipeline = pipelines::find(&root, &state.pipeline)?;
+                let name = teams_domain::TeamName::new(&team)?;
+                let reopened =
+                    crate::pipeline::reopen_with_review(env, &name, &pipeline, &mut state)?;
+                if reopened.is_none() {
+                    anyhow::bail!("the pull request has no open review comments");
+                }
+                runs.save(&state)?;
+                Ok((pipeline, state))
+            })()
+            .map_err(|e: anyhow::Error| format!("{e:#}"));
+            Job::PipelineReopened(Box::new(result))
+        });
+    }
+
     pub(crate) fn ask_pipeline_feedback(&mut self, id: &str) {
         self.panel = Some(Panel::prompt(
             "Feedback",
@@ -244,6 +281,18 @@ impl App {
                 .map_err(|e| format!("{e:#}"));
             Job::Pipeline(Box::new(result))
         });
+    }
+
+    pub(crate) fn pipeline_reopened(&mut self, result: Result<(Pipeline, State), String>) {
+        match result {
+            Ok((pipeline, state)) => self.advance_pipeline(pipeline, state),
+            Err(error) => {
+                if let Some(panel) = &mut self.panel {
+                    panel.note = None;
+                }
+                self.panel_error(error)
+            }
+        }
     }
 
     pub(crate) fn pipeline_done(&mut self, result: Result<(Pipeline, State), String>) {

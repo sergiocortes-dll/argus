@@ -12,7 +12,7 @@ wait-blocks 2
 type Set-Content actions/hello.toml "description = 'Greet'`nrun = 'hello.ps1'`n[[inputs]]`nname = 'who'"
 key enter
 wait-blocks 3
-type Set-Content actions/echo.ps1 'Write-Output "echo $env:ARGUS_INPUT_TEXT"'
+type Set-Content actions/echo.ps1 'Write-Output "echo $env:ARGUS_INPUT_TEXT"; Add-Content $env:ARGUS_OUTPUT "pr_url=https://example.test/acme/web/pull/7"; Add-Content $env:ARGUS_OUTPUT "pr_repo=web"'
 key enter
 wait-blocks 4
 type Set-Content actions/echo.toml "description = 'Echo'`nrun = 'echo.ps1'`n[[inputs]]`nname = 'text'"
@@ -37,7 +37,12 @@ shot waiting
 key enter
 wait-for · greet · done
 expect ✓ echo       echo hi-world loudly
+expect ↻ bring review comments from https://example.test/acme/web/pull/7
 shot done
+key enter
+wait-for team acme has no repository web
+expect-not reading the pull request
+shot review
 key escape
 key ctrl+shift+p
 type start

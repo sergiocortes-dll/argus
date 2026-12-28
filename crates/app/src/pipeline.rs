@@ -151,6 +151,53 @@ impl Executor for Exec<'_> {
     }
 }
 
+pub(crate) fn delivered_pr(state: &State) -> Option<(&str, &str)> {
+    Some((
+        state.vars.get("pr_url")?.as_str(),
+        state.vars.get("pr_repo")?.as_str(),
+    ))
+}
+
+pub(crate) fn review_feedback(comments: &[teams_application::ReviewComment]) -> String {
+    comments
+        .iter()
+        .map(|c| {
+            let at = match (&c.path, c.line) {
+                (Some(path), Some(line)) => format!(" ({path}:{line})"),
+                (Some(path), None) => format!(" ({path})"),
+                _ => String::new(),
+            };
+            format!(
+                "- {}{at}: {}",
+                c.author,
+                c.body.trim().replace('\n', "\n  ")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub(crate) fn reopen_with_review(
+    env: &Env,
+    team: &teams_domain::TeamName,
+    pipeline: &Pipeline,
+    state: &mut State,
+) -> Result<Option<(usize, String)>> {
+    let (url, repo) = delivered_pr(state)
+        .with_context(|| format!("pipeline run {} has not delivered a pull request", state.id))?;
+    let number = teams_application::pull_request_number(url)
+        .with_context(|| format!("cannot read the pull request number from {url}"))?;
+    let store = teams_infra::FsTeamStore::open(&env.home)?;
+    let comments =
+        teams_application::fetch_review(&store, &env.secrets, &env.hosts, team, repo, number)?;
+    if comments.is_empty() {
+        return Ok(None);
+    }
+    let feedback = format!("Review comments on {url}:\n{}", review_feedback(&comments));
+    let target = pipelines::reopen(state, pipeline, &feedback)?;
+    Ok(Some((comments.len(), target)))
+}
+
 pub(crate) fn report(pipeline: &Pipeline, state: &State) -> Result<()> {
     println!(
         "\npipeline run {} ({}): {:?}",
