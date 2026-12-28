@@ -55,6 +55,23 @@ pub(crate) fn args(cmd: &mut Command, engine: &CliEngine, request: &Request) {
     if !denied.is_empty() {
         cmd.arg(format!("--disallowedTools={}", denied.join(",")));
     }
+    let mut servers = serde_json::Map::new();
+    if let Some(mcp) = request.mcp {
+        let env: serde_json::Map<String, serde_json::Value> = mcp
+            .env
+            .iter()
+            .map(|(k, v)| (k.clone(), serde_json::Value::from(v.clone())))
+            .collect();
+        servers.insert(
+            "argus".into(),
+            serde_json::json!({"type": "stdio", "command": mcp.command, "args": mcp.args, "env": env}),
+        );
+    }
+    cmd.args([
+        "--strict-mcp-config",
+        "--mcp-config",
+        &serde_json::json!({ "mcpServers": servers }).to_string(),
+    ]);
     let allowed: Vec<String> = policy
         .allow_commands
         .iter()
@@ -62,6 +79,12 @@ pub(crate) fn args(cmd: &mut Command, engine: &CliEngine, request: &Request) {
         .map(|command| command.trim())
         .filter(|command| !command.is_empty())
         .map(|command| format!("Bash({command}:*)"))
+        .chain(
+            request
+                .mcp
+                .into_iter()
+                .flat_map(|mcp| mcp.allowed.iter().map(|tool| format!("mcp__argus__{tool}"))),
+        )
         .collect();
     if !allowed.is_empty() {
         cmd.arg(format!("--allowedTools={}", allowed.join(",")));

@@ -14,13 +14,14 @@ use teams_infra::{FsTeamStore, GitCli};
 
 use crate::teams::Env;
 
-pub(crate) const COMMANDS: [&str; 9] = [
-    "team", "repo", "task", "worktree", "git", "agent", "runs", "action", "pipeline",
+pub(crate) const COMMANDS: [&str; 10] = [
+    "team", "repo", "task", "worktree", "git", "agent", "runs", "action", "pipeline", "mcp",
 ];
 const TOKEN_VAR: &str = "ARGUS_GIT_TOKEN";
 const AGENT_KEY_VAR: &str = "ARGUS_AGENT_KEY";
-const VALUED: [&str; 12] = [
+const VALUED: [&str; 13] = [
     "--user",
+    "--parent",
     "--body",
     "--issue",
     "--cwd",
@@ -346,6 +347,24 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                 Ok(agent::Outcome::Stopped(reason)) => bail!("stopped: {reason}"),
                 Err(error) => bail!("{error}"),
             }
+        }
+        ["mcp", "serve"] => {
+            let name = team()?;
+            let root = store.root(&name)?.context("team has no root")?;
+            let rules = teams_infra::load_agent_rules(&root)?;
+            let (found, _) = crate::builtins::catalog(&root, &env.home, &name.to_string());
+            let server = crate::mcp::Server {
+                root: &root,
+                actions: found,
+                policy: agent::Policy {
+                    read_only: rules.read_only,
+                    deny: rules.deny,
+                    allow_commands: rules.allow_commands,
+                    allow_actions: rules.allow_actions,
+                },
+                parent: p.flags.get("--parent").copied(),
+            };
+            server.serve(std::io::stdin().lock(), std::io::stdout().lock())?;
         }
         ["pipeline", "list"] => {
             let name = team()?;

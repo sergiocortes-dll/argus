@@ -49,6 +49,15 @@ pub struct Request<'a> {
     pub cwd: &'a Path,
     pub resume: Option<&'a str>,
     pub policy: &'a Policy,
+    pub mcp: Option<&'a McpServer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpServer {
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub allowed: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -308,6 +317,7 @@ mod tests {
             cwd: Path::new("."),
             resume: Some("s-1"),
             policy: &policy,
+            mcp: None,
         };
         let claude = CliEngine {
             dialect: Dialect::ClaudeCode,
@@ -340,13 +350,34 @@ mod tests {
         let codex = CliEngine {
             dialect: Dialect::Codex,
             program: "codex".into(),
-            ..claude
+            ..claude.clone()
         };
         assert_eq!(
             args(&codex, &request).join(" "),
             "exec --json --skip-git-repo-check --sandbox read-only --model haiku -"
         );
         assert_eq!(codex.input(&request), "rules\n\nfix it");
+        let server = McpServer {
+            command: "argus".into(),
+            args: vec!["mcp".into(), "serve".into()],
+            env: vec![("ARGUS_HOME".into(), "/h".into())],
+            allowed: vec!["verify".into()],
+        };
+        let request = Request {
+            policy: &policy,
+            mcp: Some(&server),
+            ..request
+        };
+        let line = args(&claude, &request);
+        let config = &line[line.iter().position(|a| a == "--mcp-config").unwrap() + 1];
+        let config: serde_json::Value = serde_json::from_str(config).unwrap();
+        assert_eq!(
+            config["mcpServers"]["argus"]["args"],
+            serde_json::json!(["mcp", "serve"])
+        );
+        assert_eq!(config["mcpServers"]["argus"]["env"]["ARGUS_HOME"], "/h");
+        assert!(line.contains(&"--strict-mcp-config".to_string()));
+        assert!(line.contains(&"--allowedTools=Bash(cargo test:*),mcp__argus__verify".to_string()));
     }
 
     #[test]
@@ -370,6 +401,7 @@ mod tests {
             cwd: Path::new("."),
             resume: None,
             policy: &policy,
+            mcp: None,
         };
         let mut texts = String::new();
         let finish = engine.run(&request, &Cancel::default(), &mut |event| {

@@ -88,12 +88,15 @@ pub(crate) fn instruct(
     let result = match profile.engine() {
         Some(engine) => {
             let system = team_context(Some(task.team), &rule_files);
+            let (catalog, _) = crate::builtins::catalog(task.root, task.home, task.team);
+            let mcp = crate::mcp::spec(task.home, task.team, run.as_deref(), &policy, &catalog);
             let request = engines::Request {
                 prompt: &prompt,
                 system: &system,
                 cwd: task.cwd,
                 resume: None,
                 policy: &policy,
+                mcp: mcp.as_ref(),
             };
             engine.run(&request, &cancel, &mut forward).outcome
         }

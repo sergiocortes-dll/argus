@@ -15,6 +15,7 @@ mod headless;
 mod ime;
 mod layout;
 mod links;
+mod mcp;
 mod pane;
 mod panel;
 mod pipeline;

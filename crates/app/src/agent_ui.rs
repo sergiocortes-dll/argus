@@ -532,6 +532,10 @@ impl App {
             .teams
             .as_ref()
             .and_then(|teams| teams.active_team().ok());
+        let mcp_catalog = self
+            .action_catalog()
+            .ok()
+            .and_then(|(_, found, _)| Some((self.team_env.as_ref()?.home.clone(), found)));
         let action_tool = self
             .action_catalog()
             .ok()
@@ -670,12 +674,19 @@ impl App {
                         _ => None,
                     };
                     let prompt = briefing(&environment, &prompt);
+                    let mcp = match (&mcp_catalog, &team_name) {
+                        (Some((home, catalog)), Some(team)) => {
+                            crate::mcp::spec(home, team, run.as_deref(), &policy, catalog)
+                        }
+                        _ => None,
+                    };
                     let request = engines::Request {
                         prompt: &prompt,
                         system: &system,
                         cwd: &root,
                         resume: resume.as_deref(),
                         policy: &policy,
+                        mcp: mcp.as_ref(),
                     };
                     let finish = engine.run(&request, &cancel, &mut on);
                     (finish.outcome, finish.session.map(Session::Engine))
