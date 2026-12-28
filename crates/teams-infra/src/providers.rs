@@ -374,6 +374,7 @@ impl RepoHost for GitHub {
             .as_array()
             .into_iter()
             .flatten()
+            .filter(|item| item["user"]["type"] != "Bot")
         {
             found.extend(comment(
                 &review["user"]["login"],
@@ -387,6 +388,7 @@ impl RepoHost for GitHub {
             .as_array()
             .into_iter()
             .flatten()
+            .filter(|item| item["user"]["type"] != "Bot")
         {
             found.extend(comment(
                 &c["user"]["login"],
@@ -400,6 +402,7 @@ impl RepoHost for GitHub {
             .as_array()
             .into_iter()
             .flatten()
+            .filter(|item| item["user"]["type"] != "Bot")
         {
             found.extend(comment(
                 &c["user"]["login"],
@@ -661,7 +664,7 @@ mod tests {
             vec![
                 ok(r#"[{"html_url":"https://github.com/acme/api/pull/3"}]"#),
                 ok(
-                    r#"[{"user":{"login":"ana"},"body":"Please add tests"},{"user":{"login":"bo"},"body":""}]"#,
+                    r#"[{"user":{"login":"ana"},"body":"Please add tests"},{"user":{"login":"bo"},"body":""},{"user":{"login":"copilot[bot]","type":"Bot"},"body":"no quota"}]"#,
                 ),
                 ok(r#"[{"user":{"login":"ana"},"path":"src/a.rs","line":4,"body":"rename"}]"#),
                 ok(r#"[{"user":{"login":"cy"},"body":"looks close"}]"#),

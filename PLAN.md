@@ -219,9 +219,9 @@ Goal: the developer plans and sends one instruction; agents do the rest inside t
 - F11-4 ✅ Built-in `deliver` (commit, push, PR).
 
 ### Phase 12 — Intake and delivery
-- F12-1 ✅ Start a pipeline from a GitHub or Bitbucket issue (`--issue <repo>#<n>`); end with `deliver`: commit, push (never forced) and a pull request, after the last gate. Bitbucket is verified only against a fake server.
+- F12-1 ✅ Start a pipeline from a GitHub or Bitbucket issue (`--issue <repo>#<n>`); end with `deliver`: commit, push (never forced) and a pull request, after the last gate. Verified end to end on GitHub; Bitbucket only against a fake server.
 - F12-2 Jira intake (site, email and API token in the keyring), once it can be tested.
-- F12-3 ✅ Pull request review comments back into the pipeline (`argus pipeline review <run>` reopens a delivered run at implement; deliver updates the same pull request). Verified only against a fake server so far.
+- F12-3 ✅ Pull request review comments back into the pipeline (`argus pipeline review <run>` reopens a delivered run at implement; deliver updates the same pull request). Verified end to end on GitHub (argus-sandbox PR #2).
 - F12-4 ✅ Review loop in the pipelines panel.
 - F12-5 Optional replies on the pull request once each comment is addressed.
 

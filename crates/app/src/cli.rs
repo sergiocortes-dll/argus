@@ -76,7 +76,18 @@ fn pipeline_args(words: &[&str]) -> Result<(BTreeMap<String, String>, String)> {
             actions::parse_inputs(&words[..split])?,
             words[split + 1..].join(" "),
         )),
-        None => Ok((BTreeMap::new(), words.join(" "))),
+        None => {
+            let input = |w: &&str| {
+                w.split_once('=').is_some_and(|(k, _)| {
+                    !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                })
+            };
+            let split = words.iter().position(|w| !input(w)).unwrap_or(words.len());
+            Ok((
+                actions::parse_inputs(&words[..split])?,
+                words[split..].join(" "),
+            ))
+        }
     }
 }
 
@@ -86,6 +97,16 @@ fn commit_message(title: &str, body: &str) -> (String, String) {
     let short: String = first.chars().take(72).collect();
     if short == title {
         return (short, body.trim().to_string());
+    }
+    if short == first {
+        let rest = title[title.find('\n').unwrap_or(title.len())..].trim();
+        let body = [rest, body.trim()]
+            .iter()
+            .filter(|t| !t.is_empty())
+            .copied()
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        return (short, body);
     }
     let short = format!("{}…", short.chars().take(71).collect::<String>());
     let body = [title, body.trim()]
@@ -887,6 +908,15 @@ mod tests {
     }
 
     #[test]
+    fn leading_inputs_need_no_double_dash() {
+        let (given, instruction) = pipeline_args(&["workdir=C:/w", "fix", "a=b"]).unwrap();
+        assert_eq!(given["workdir"], "C:/w");
+        assert_eq!(instruction, "fix a=b");
+        let (given, instruction) = pipeline_args(&["workdir=C:/w"]).unwrap();
+        assert_eq!((given.len(), instruction.as_str()), (1, ""));
+    }
+
+    #[test]
     fn long_titles_move_into_the_body() {
         assert_eq!(
             commit_message(" Fix login ", " done "),
@@ -897,6 +927,11 @@ mod tests {
         assert_eq!(title.chars().count(), 72);
         assert!(title.ends_with('…'));
         assert!(body.starts_with("TSK-1: xxx") && body.ends_with("second line\n\nsummary"));
+        let issue = commit_message("Add add(a, b)\n\nCreate calc.py", "Done");
+        assert_eq!(
+            issue,
+            ("Add add(a, b)".into(), "Create calc.py\n\nDone".into())
+        );
     }
 
     #[test]
