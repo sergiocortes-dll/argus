@@ -157,7 +157,7 @@ pub(crate) fn resolve_folders(
     pipeline: &Pipeline,
     given: &mut BTreeMap<String, String>,
 ) {
-    for input in pipeline.inputs.iter().filter(|i| i.folder) {
+    for input in pipeline.inputs.iter().filter(|i| pipeline.is_folder(i)) {
         let Some(value) = given.get_mut(&input.name) else {
             continue;
         };

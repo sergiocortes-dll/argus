@@ -5,9 +5,12 @@ cd "$(dirname "$0")/.."
 cargo build --release --quiet
 dir="$(cygpath -u "$LOCALAPPDATA")/Argus"
 mkdir -p "$dir"
+rm -f "$dir/argus.old.exe" 2>/dev/null || true
 if ! cp target/release/argus.exe "$dir/argus.exe" 2>/dev/null; then
-    echo "Argus is running: close it and run scripts/install.sh again." >&2
-    exit 1
+    # Windows lets a running exe be renamed, not overwritten; open windows keep the old build.
+    mv "$dir/argus.exe" "$dir/argus.old.exe"
+    cp target/release/argus.exe "$dir/argus.exe"
+    echo "Argus is running: new windows and CLI commands use the new build." >&2
 fi
 exe=$(cygpath -w "$dir/argus.exe")
 powershell.exe -NoProfile -Command "

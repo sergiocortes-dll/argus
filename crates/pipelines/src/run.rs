@@ -151,7 +151,7 @@ pub fn start(
             .or(input.default.as_ref())
         {
             Some(value) => {
-                if input.folder && !Path::new(value).is_dir() {
+                if pipeline.is_folder(input) && !Path::new(value).is_dir() {
                     bail!(
                         "input {}: {value} is not a folder; give a worktree folder or a task id (argus worktree list)",
                         input.name

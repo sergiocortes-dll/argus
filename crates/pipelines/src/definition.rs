@@ -54,6 +54,17 @@ pub struct Pipeline {
     pub stages: Vec<Stage>,
 }
 
+impl Pipeline {
+    pub fn is_folder(&self, input: &Input) -> bool {
+        let reference = format!("{{{}}}", input.name);
+        input.folder
+            || self
+                .stages
+                .iter()
+                .any(|s| s.cwd.as_deref() == Some(reference.as_str()))
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
