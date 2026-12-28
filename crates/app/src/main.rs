@@ -17,6 +17,7 @@ mod layout;
 mod links;
 mod pane;
 mod panel;
+mod pipeline;
 mod placement;
 mod pointer;
 mod remotes;

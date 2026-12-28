@@ -1,0 +1,59 @@
+description = "Plan, build and review one change in a folder; you approve the plan and the result."
+
+[[inputs]]
+name = "workdir"
+description = "Repository or worktree to change"
+required = true
+
+[[stages]]
+name = "plan"
+cwd = "{workdir}"
+read_only = true
+prompt = """
+Plan this change. Do not edit any file.
+
+Instruction: {instruction}
+
+Read the code you need, then write the plan: goal, files to change, steps, tests to add or update, and risks or open questions."""
+gate = "Approve the plan"
+
+[[stages]]
+name = "implement"
+cwd = "{workdir}"
+prompt = """
+Implement this approved plan in the working folder. Add or update the tests it names and run them. Do not commit or push.
+
+Instruction: {instruction}
+
+Plan:
+{plan.output}
+
+End with what you changed and the test results."""
+
+[[stages]]
+name = "verify"
+action = "verify"
+inputs = { workdir = "{workdir}" }
+optional = true
+
+[[stages]]
+name = "review"
+cwd = "{workdir}"
+read_only = true
+prompt = """
+Review the uncommitted changes in the working folder (git status, git diff) against the instruction and the plan. Do not edit files.
+
+Instruction: {instruction}
+
+Plan:
+{plan.output}
+
+List findings by severity (blocker, major, minor) with file and line, or say there are no findings."""
+gate = "Approve the result before it is committed and delivered"
+back = "implement"
+
+[[stages]]
+name = "deliver"
+action = "deliver"
+inputs = { workdir = "{workdir}" }
+optional = true

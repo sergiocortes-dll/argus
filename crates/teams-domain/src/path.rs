@@ -3,7 +3,7 @@ use std::fmt;
 use crate::DomainError;
 
 pub const REPOSITORIES: &str = "repositories";
-pub const RESERVED: [&str; 10] = [
+pub const RESERVED: [&str; 12] = [
     REPOSITORIES,
     "secrets",
     "rules",
@@ -12,6 +12,8 @@ pub const RESERVED: [&str; 10] = [
     "conversations",
     "actions",
     "runs",
+    "pipelines",
+    "roles",
     "team.toml",
     "ARGUS.md",
 ];

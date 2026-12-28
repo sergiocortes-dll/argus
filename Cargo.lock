@@ -261,6 +261,7 @@ dependencies = [
  "llm-infra",
  "log",
  "notify",
+ "pipelines",
  "png",
  "pollster",
  "render",
@@ -2530,6 +2531,17 @@ name = "pin-project-lite"
 version = "0.2.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+
+[[package]]
+name = "pipelines"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "runs",
+ "serde",
+ "serde_json",
+ "toml 0.9.12+spec-1.1.0",
+]
 
 [[package]]
 name = "piper"

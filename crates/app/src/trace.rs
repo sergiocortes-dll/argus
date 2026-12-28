@@ -121,6 +121,7 @@ pub(crate) struct ActionRun {
     pub ok: bool,
     pub output: String,
     pub run: String,
+    pub set: std::collections::BTreeMap<String, String>,
 }
 
 pub(crate) fn run_action(
@@ -128,6 +129,7 @@ pub(crate) fn run_action(
     action: &actions::Action,
     given: &std::collections::BTreeMap<String, String>,
     cancel: &llm::Cancel,
+    parent: Option<&str>,
 ) -> anyhow::Result<ActionRun> {
     let inputs = action.resolve(given)?;
     let instruction = std::iter::once(format!("action {}", action.name))
@@ -135,7 +137,7 @@ pub(crate) fn run_action(
         .collect::<Vec<_>>()
         .join(" ");
     let cwd = root.to_string_lossy().replace('\\', "/");
-    let mut recorder = runs::RunStore::new(root).start(&instruction, "action", &cwd, None)?;
+    let mut recorder = runs::RunStore::new(root).start(&instruction, "action", &cwd, parent)?;
     let outcome = action.run(root, &inputs, cancel)?;
     recorder.record(Event::Action {
         name: action.name.clone(),
@@ -155,6 +157,7 @@ pub(crate) fn run_action(
         ok: outcome.ok,
         output: outcome.output,
         run,
+        set: outcome.set,
     })
 }
 

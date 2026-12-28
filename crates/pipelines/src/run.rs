@@ -1,0 +1,329 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+
+use crate::definition::{Pipeline, Stage, Step};
+use crate::template::render;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Running,
+    Waiting,
+    Done,
+    Failed,
+    Rejected,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Record {
+    pub stage: String,
+    pub run: Option<String>,
+    pub ok: bool,
+    pub summary: String,
+    pub at: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct State {
+    pub id: String,
+    pub pipeline: String,
+    pub instruction: String,
+    pub vars: BTreeMap<String, String>,
+    pub next: usize,
+    pub status: Status,
+    pub reason: Option<String>,
+    pub history: Vec<Record>,
+}
+
+impl State {
+    pub fn waiting_on<'a>(&self, pipeline: &'a Pipeline) -> Option<&'a Stage> {
+        (self.status == Status::Waiting)
+            .then(|| self.next.checked_sub(1))
+            .flatten()
+            .and_then(|i| pipeline.stages.get(i))
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct StepResult {
+    pub ok: bool,
+    pub output: String,
+    pub run: Option<String>,
+    pub set: BTreeMap<String, String>,
+}
+
+pub trait Executor {
+    fn agent(
+        &mut self,
+        stage: &Stage,
+        prompt: &str,
+        cwd: Option<&Path>,
+        parent: &str,
+    ) -> StepResult;
+    fn action(
+        &mut self,
+        stage: &Stage,
+        action: &str,
+        inputs: &BTreeMap<String, String>,
+        parent: &str,
+    ) -> Option<StepResult>;
+}
+
+pub struct RunStore {
+    dir: PathBuf,
+}
+
+impl RunStore {
+    pub fn new(team_root: &Path) -> Self {
+        Self {
+            dir: crate::pipelines_dir(team_root).join("runs"),
+        }
+    }
+
+    fn path(&self, id: &str) -> Result<PathBuf> {
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            bail!("no pipeline run {id:?}");
+        }
+        Ok(self.dir.join(format!("{id}.json")))
+    }
+
+    pub fn load(&self, id: &str) -> Result<State> {
+        let path = self.path(id)?;
+        let text = fs::read_to_string(&path).with_context(|| format!("no pipeline run {id:?}"))?;
+        serde_json::from_str(&text).with_context(|| format!("{} is damaged", path.display()))
+    }
+
+    pub fn save(&self, state: &State) -> Result<()> {
+        fs::create_dir_all(&self.dir)?;
+        let path = self.path(&state.id)?;
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, serde_json::to_vec_pretty(state)?)?;
+        fs::rename(&tmp, &path)?;
+        Ok(())
+    }
+
+    pub fn list(&self) -> Vec<State> {
+        let mut states: Vec<State> = fs::read_dir(&self.dir)
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok())
+            .filter_map(|e| fs::read_to_string(e.path()).ok())
+            .filter_map(|text| serde_json::from_str(&text).ok())
+            .collect();
+        states.sort_by(|a, b| b.id.cmp(&a.id));
+        states
+    }
+
+    fn new_id(&self) -> String {
+        let (y, mo, d, h, mi, s) = runs::utc(runs::now_ms());
+        let base = format!("p{y:04}{mo:02}{d:02}-{h:02}{mi:02}{s:02}");
+        let mut id = base.clone();
+        let mut n = 1;
+        while self.dir.join(format!("{id}.json")).exists() {
+            n += 1;
+            id = format!("{base}-{n}");
+        }
+        id
+    }
+}
+
+pub fn start(
+    store: &RunStore,
+    pipeline: &Pipeline,
+    team_root: &Path,
+    instruction: &str,
+    given: &BTreeMap<String, String>,
+) -> Result<State> {
+    let mut vars = BTreeMap::new();
+    for key in given.keys() {
+        if !pipeline.inputs.iter().any(|i| &i.name == key) {
+            bail!("{} has no input {key:?}", pipeline.name);
+        }
+    }
+    for input in &pipeline.inputs {
+        match given
+            .get(&input.name)
+            .filter(|v| !v.is_empty())
+            .or(input.default.as_ref())
+        {
+            Some(value) => {
+                vars.insert(input.name.clone(), value.clone());
+            }
+            None if input.required => bail!("{} needs input {:?}", pipeline.name, input.name),
+            None => {}
+        }
+    }
+    vars.insert("instruction".into(), instruction.to_string());
+    vars.insert(
+        "team_root".into(),
+        team_root.to_string_lossy().replace('\\', "/"),
+    );
+    vars.insert("pipeline".into(), pipeline.name.clone());
+    let state = State {
+        id: store.new_id(),
+        pipeline: pipeline.name.clone(),
+        instruction: instruction.to_string(),
+        vars,
+        next: 0,
+        status: Status::Running,
+        reason: None,
+        history: Vec::new(),
+    };
+    store.save(&state)?;
+    Ok(state)
+}
+
+pub fn approve(state: &mut State) -> Result<()> {
+    if state.status != Status::Waiting {
+        bail!("pipeline run {} is not waiting for approval", state.id);
+    }
+    state.status = Status::Running;
+    state.vars.remove("feedback");
+    Ok(())
+}
+
+pub fn reject(state: &mut State, pipeline: &Pipeline, feedback: Option<&str>) -> Result<()> {
+    let Some(stage) = state.waiting_on(pipeline) else {
+        bail!("pipeline run {} is not waiting for approval", state.id);
+    };
+    match (
+        feedback.map(str::trim).filter(|f| !f.is_empty()),
+        &stage.step,
+    ) {
+        (Some(feedback), _) if stage.back.is_some() || matches!(stage.step, Step::Agent { .. }) => {
+            let target = stage.back.as_deref().unwrap_or(&stage.name);
+            state.next = pipeline
+                .stages
+                .iter()
+                .position(|s| s.name == target)
+                .context("the back stage no longer exists")?;
+            state.vars.insert("feedback".into(), feedback.to_string());
+            state.status = Status::Running;
+        }
+        _ => {
+            state.status = Status::Rejected;
+            state.reason = Some(format!("{} was rejected", stage.name));
+        }
+    }
+    Ok(())
+}
+
+const FEEDBACK: &str =
+    "\n\nYour previous attempt at this stage was reviewed and sent back. Address this feedback:\n";
+
+pub fn advance(
+    store: &RunStore,
+    pipeline: &Pipeline,
+    state: &mut State,
+    exec: &mut dyn Executor,
+) -> Result<()> {
+    while state.status == Status::Running {
+        let Some(stage) = pipeline.stages.get(state.next) else {
+            state.status = Status::Done;
+            break;
+        };
+        let result = run_stage(stage, state, exec);
+        let result = match result {
+            Ok(Some(result)) => result,
+            Ok(None) => {
+                state.next += 1;
+                state.history.push(record(
+                    stage,
+                    None,
+                    true,
+                    "skipped: the action does not exist",
+                ));
+                store.save(state)?;
+                continue;
+            }
+            Err(error) => StepResult {
+                output: format!("{error:#}"),
+                ..StepResult::default()
+            },
+        };
+        let mut result = result;
+        if result.ok
+            && let Some(save) = &stage.save
+            && let Err(error) = save_output(save, state, &result.output)
+        {
+            result.ok = false;
+            result
+                .output
+                .push_str(&format!("\ncannot save the output: {error:#}"));
+        }
+        if stage.gate.is_some() {
+            state.vars.remove("feedback");
+        }
+        state
+            .history
+            .push(record(stage, result.run.clone(), result.ok, &result.output));
+        state.vars.insert(
+            format!("{}.output", stage.name),
+            result.output.trim().to_string(),
+        );
+        state.vars.extend(result.set);
+        state.next += 1;
+        if !result.ok {
+            state.status = Status::Failed;
+            state.reason = Some(format!("{} failed", stage.name));
+        } else if stage.gate.is_some() {
+            state.status = Status::Waiting;
+        }
+        store.save(state)?;
+    }
+    store.save(state)
+}
+
+fn run_stage(stage: &Stage, state: &State, exec: &mut dyn Executor) -> Result<Option<StepResult>> {
+    let cwd = stage
+        .cwd
+        .as_deref()
+        .map(|cwd| render(cwd, &state.vars).map(PathBuf::from))
+        .transpose()?;
+    match &stage.step {
+        Step::Agent { prompt, .. } => {
+            let mut prompt = render(prompt, &state.vars)?;
+            if let Some(feedback) = state.vars.get("feedback") {
+                prompt.push_str(FEEDBACK);
+                prompt.push_str(feedback);
+            }
+            Ok(Some(exec.agent(stage, &prompt, cwd.as_deref(), &state.id)))
+        }
+        Step::Action { action, inputs } => {
+            let inputs = inputs
+                .iter()
+                .map(|(k, v)| Ok((k.clone(), render(v, &state.vars)?)))
+                .collect::<Result<BTreeMap<_, _>>>()?;
+            match exec.action(stage, action, &inputs, &state.id) {
+                Some(result) => Ok(Some(result)),
+                None if stage.optional => Ok(None),
+                None => bail!("no action named {action:?}"),
+            }
+        }
+    }
+}
+
+fn save_output(template: &str, state: &State, output: &str) -> Result<()> {
+    let path = PathBuf::from(render(template, &state.vars)?);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(&path, format!("{}\n", output.trim()))
+        .with_context(|| format!("write {}", path.display()))
+}
+
+fn record(stage: &Stage, run: Option<String>, ok: bool, output: &str) -> Record {
+    let line = output.trim().lines().last().unwrap_or_default();
+    let summary: String = line.chars().take(200).collect();
+    Record {
+        stage: stage.name.clone(),
+        run,
+        ok,
+        summary,
+        at: runs::now_ms(),
+    }
+}

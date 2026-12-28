@@ -14,8 +14,8 @@ use teams_infra::{FsTeamStore, GitCli};
 
 use crate::teams::Env;
 
-pub(crate) const COMMANDS: [&str; 8] = [
-    "team", "repo", "task", "worktree", "git", "agent", "runs", "action",
+pub(crate) const COMMANDS: [&str; 9] = [
+    "team", "repo", "task", "worktree", "git", "agent", "runs", "action", "pipeline",
 ];
 const TOKEN_VAR: &str = "ARGUS_GIT_TOKEN";
 const AGENT_KEY_VAR: &str = "ARGUS_AGENT_KEY";
@@ -35,11 +35,13 @@ const USAGE: &str = "usage:
   argus team list | use <name> | new <name> [--root <dir>] [--template <path template>]
   argus repo list | remote | add <url or remote name> [--name <name>] [--branch <base branch>]
   argus task list | new <id> <title...> --type <type> [--sprint <sprint>] | close <id>
-  argus worktree list | new <task> <repo> [--branch <branch>] | rm <task> <repo> [--force]
+  argus worktree list | new <task> <repo> [--branch <branch>] [--reuse] | rm <task> <repo> [--force]
   argus git status | disconnect | connect <github|bitbucket> <workspace> [--user <email>] [--branch <base>]
   argus agent key <profile> | forget <profile> | run <instruction...> [--cwd <dir>]
   argus runs list | show <id>
   argus action list | run <name> [input=value...]
+  argus pipeline list | init <generic|tekus> | start <name> [input=value...] -- <instruction...>
+  argus pipeline status [<run>] | approve <run> | reject <run> [feedback...]
   git connect reads the token from ARGUS_GIT_TOKEN or the first line of stdin;
   agent key reads the API key from ARGUS_AGENT_KEY or the first line of stdin;
   Bitbucket API tokens need --user <Atlassian account email>.
@@ -52,6 +54,37 @@ fn one_line(text: &str) -> String {
     } else {
         line.to_string()
     }
+}
+
+fn load_settings() -> Result<crate::config::Settings> {
+    Ok(crate::config::path()
+        .map(|path| crate::config::load(&path))
+        .transpose()
+        .map_err(anyhow::Error::msg)?
+        .unwrap_or_default())
+}
+
+fn pipeline_args(words: &[&str]) -> Result<(BTreeMap<String, String>, String)> {
+    match words.iter().position(|w| *w == "--") {
+        Some(split) => Ok((
+            actions::parse_inputs(&words[..split])?,
+            words[split + 1..].join(" "),
+        )),
+        None => Ok((BTreeMap::new(), words.join(" "))),
+    }
+}
+
+fn emit_output(key: &str, value: &str) -> Result<()> {
+    let Some(path) = std::env::var_os(actions::OUTPUT_VAR) else {
+        return Ok(());
+    };
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    writeln!(file, "{key}={}", value.replace('\\', "/"))?;
+    Ok(())
 }
 
 fn plain(path: PathBuf) -> PathBuf {
@@ -83,6 +116,7 @@ struct Parsed<'a> {
     words: Vec<&'a str>,
     flags: BTreeMap<&'a str, &'a str>,
     force: bool,
+    reuse: bool,
 }
 
 fn parse(args: &[String]) -> Result<Parsed<'_>> {
@@ -90,11 +124,19 @@ fn parse(args: &[String]) -> Result<Parsed<'_>> {
         words: Vec::new(),
         flags: BTreeMap::new(),
         force: false,
+        reuse: false,
     };
     let mut it = args.iter().map(String::as_str);
     while let Some(arg) = it.next() {
+        if arg == "--" {
+            parsed.words.push(arg);
+            parsed.words.extend(it.by_ref());
+            break;
+        }
         if arg == "--force" {
             parsed.force = true;
+        } else if arg == "--reuse" {
+            parsed.reuse = true;
         } else if VALUED.contains(&arg) {
             let value = it.next().with_context(|| format!("{arg} needs a value"))?;
             parsed.flags.insert(arg, value);
@@ -252,11 +294,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                 cwd.canonicalize()
                     .with_context(|| format!("{} is not a folder", cwd.display()))?,
             );
-            let settings = crate::config::path()
-                .map(|path| crate::config::load(&path))
-                .transpose()
-                .map_err(anyhow::Error::msg)?
-                .unwrap_or_default();
+            let settings = load_settings()?;
             let key = env
                 .secrets
                 .get(&crate::agent_ui::agent_key_name(
@@ -272,6 +310,10 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                     cwd: &cwd,
                     home: &env.home,
                     key,
+                    parent: None,
+                    profile: None,
+                    read_only: false,
+                    role: None,
                 },
                 &mut crate::headless::print_event,
             )?;
@@ -284,6 +326,129 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                 Ok(agent::Outcome::Stopped(reason)) => bail!("stopped: {reason}"),
                 Err(error) => bail!("{error}"),
             }
+        }
+        ["pipeline", "list"] => {
+            let name = team()?;
+            let root = store.root(&name)?.context("team has no root")?;
+            let (found, errors) = pipelines::discover(&root);
+            if found.is_empty() && errors.is_empty() {
+                println!(
+                    "No pipelines yet. Start from a template: argus pipeline init generic | tekus"
+                );
+            }
+            for pipeline in found {
+                let stages: Vec<String> = pipeline
+                    .stages
+                    .iter()
+                    .map(|s| {
+                        if s.gate.is_some() {
+                            format!("{}[gate]", s.name)
+                        } else {
+                            s.name.clone()
+                        }
+                    })
+                    .collect();
+                println!(
+                    "{}  {}  {}",
+                    pipeline.name,
+                    stages.join(" > "),
+                    pipeline.description
+                );
+            }
+            for error in errors {
+                eprintln!("invalid: {error}");
+            }
+        }
+        ["pipeline", "init", template] => {
+            let name = team()?;
+            let root = store.root(&name)?.context("team has no root")?;
+            let written = crate::pipeline::init(&root, template)?;
+            if written.is_empty() {
+                println!("{template} is already in the team");
+            }
+            for path in written {
+                println!("wrote {path}");
+            }
+        }
+        ["pipeline", "start", pipeline, ..] if p.words.len() > 3 => {
+            let name = team()?;
+            let root = store.root(&name)?.context("team has no root")?;
+            let definition = pipelines::find(&root, pipeline)?;
+            let (given, instruction) = pipeline_args(&p.words[3..])?;
+            if instruction.trim().is_empty() {
+                bail!("give an instruction after the inputs: k=v ... -- <instruction>");
+            }
+            let runs = pipelines::RunStore::new(&root);
+            let mut state = pipelines::start(&runs, &definition, &root, &instruction, &given)?;
+            println!("pipeline run {}", state.id);
+            let settings = load_settings()?;
+            let team_name = name.to_string();
+            let mut exec = crate::pipeline::Exec {
+                settings: &settings,
+                env,
+                team: &team_name,
+                root: &root,
+            };
+            pipelines::advance(&runs, &definition, &mut state, &mut exec)?;
+            crate::pipeline::report(&definition, &state)?;
+        }
+        ["pipeline", verb @ ("approve" | "reject"), id, ..] => {
+            let name = team()?;
+            let root = store.root(&name)?.context("team has no root")?;
+            let runs = pipelines::RunStore::new(&root);
+            let mut state = runs.load(id)?;
+            let definition = pipelines::find(&root, &state.pipeline)?;
+            if verb == "approve" {
+                pipelines::approve(&mut state)?;
+            } else {
+                let feedback = p.words[3..].join(" ");
+                pipelines::reject(&mut state, &definition, Some(&feedback))?;
+            }
+            runs.save(&state)?;
+            let settings = load_settings()?;
+            let team_name = name.to_string();
+            let mut exec = crate::pipeline::Exec {
+                settings: &settings,
+                env,
+                team: &team_name,
+                root: &root,
+            };
+            pipelines::advance(&runs, &definition, &mut state, &mut exec)?;
+            crate::pipeline::report(&definition, &state)?;
+        }
+        ["pipeline", "status"] => {
+            let name = team()?;
+            let root = store.root(&name)?.context("team has no root")?;
+            for state in pipelines::RunStore::new(&root).list() {
+                let at = state
+                    .history
+                    .last()
+                    .map(|r| r.stage.as_str())
+                    .unwrap_or("-");
+                println!(
+                    "{}  {:<8}  {:<10}  at {:<10}  {}",
+                    state.id,
+                    format!("{:?}", state.status).to_lowercase(),
+                    state.pipeline,
+                    at,
+                    one_line(&state.instruction)
+                );
+            }
+        }
+        ["pipeline", "status", id] => {
+            let name = team()?;
+            let root = store.root(&name)?.context("team has no root")?;
+            let state = pipelines::RunStore::new(&root).load(id)?;
+            for record in &state.history {
+                let mark = if record.ok { '✓' } else { '✗' };
+                let run = record.run.as_deref().unwrap_or("-");
+                println!(
+                    "{mark} {:<10} run {run:<18} {}",
+                    record.stage, record.summary
+                );
+            }
+            let definition = pipelines::find(&root, &state.pipeline)?;
+            crate::pipeline::report(&definition, &state)?;
         }
         ["agent", "key", profile] => {
             let key = read_token(AGENT_KEY_VAR)?;
@@ -409,7 +574,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
             let action = crate::builtins::find(&root, &env.home, &name.to_string(), action)?;
             let given = actions::parse_inputs(&p.words[3..])?;
             let outcome =
-                crate::trace::run_action(&root, &action, &given, &llm::Cancel::default())?;
+                crate::trace::run_action(&root, &action, &given, &llm::Cancel::default(), None)?;
             println!("{}", outcome.output);
             println!("run {}", outcome.run);
             if !outcome.ok {
@@ -463,6 +628,25 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
         }
         ["worktree", "new", task, repo] => {
             let name = team()?;
+            if p.reuse {
+                let root = store.root(&name)?.context("team has no root")?;
+                let loaded = store.load(&name)?;
+                if let Some(w) = loaded
+                    .worktrees()
+                    .iter()
+                    .find(|w| w.task.to_string() == *task && w.repo.to_string() == *repo)
+                {
+                    let path = worktree_dir(&root, &w.path);
+                    emit_output("worktree", &path.to_string_lossy())?;
+                    println!(
+                        "Worktree {} on {} at {} (existing)",
+                        w.repo,
+                        w.branch,
+                        path.display()
+                    );
+                    return Ok(());
+                }
+            }
             let created = create_worktree(
                 &mut store,
                 &git,
@@ -476,6 +660,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
             for warning in &created.warnings {
                 eprintln!("warning: {warning}");
             }
+            emit_output("worktree", &created.path.to_string_lossy())?;
             println!(
                 "Worktree {} on {} at {}",
                 created.worktree.repo,
@@ -496,6 +681,18 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_double_dash_ends_the_options() {
+        let args: Vec<String> = ["pipeline", "start", "g", "a=1", "--", "use", "--force", "x"]
+            .map(String::from)
+            .to_vec();
+        let parsed = parse(&args).unwrap();
+        assert!(!parsed.force);
+        let (given, instruction) = pipeline_args(&parsed.words[3..]).unwrap();
+        assert_eq!(given["a"], "1");
+        assert_eq!(instruction, "use --force x");
+    }
 
     #[test]
     fn verbatim_prefixes_are_dropped_except_unc() {

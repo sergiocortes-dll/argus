@@ -48,6 +48,7 @@ agent-infra = { path = "crates/agent-infra" }
 runs = { path = "crates/runs" }
 actions = { path = "crates/actions" }
 engines = { path = "crates/engines" }
+pipelines = { path = "crates/pipelines" }
 anthropic = { version = "0.2", default-features = false, features = ["native-tls", "rt-tokio"] }
 tokio = { version = "1", features = ["rt", "macros", "time"] }
 ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }

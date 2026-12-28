@@ -143,8 +143,9 @@ impl App {
         self.panel = Some(panel);
         let given = values.into_iter().filter(|(_, v)| !v.is_empty()).collect();
         self.spawn_job(move |_, _| {
-            let result = crate::trace::run_action(&root, &action, &given, &llm::Cancel::default())
-                .map_err(|e| format!("{e:#}"));
+            let result =
+                crate::trace::run_action(&root, &action, &given, &llm::Cancel::default(), None)
+                    .map_err(|e| format!("{e:#}"));
             Job::Action(name, result)
         });
     }

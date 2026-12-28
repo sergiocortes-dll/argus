@@ -61,6 +61,7 @@ impl Profile {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AgentSettings {
     pub profile: Profile,
+    pub profiles: BTreeMap<String, Profile>,
     pub max_steps: usize,
 }
 
@@ -242,79 +243,86 @@ impl AgentSection {
             .profile
             .filter(|name| !name.trim().is_empty())
             .unwrap_or_else(|| "claude".to_string());
-        let section = match self.profiles.remove(&name) {
-            Some(section) => section,
-            None if name == "claude" => ProfileSection::default(),
-            None => {
+        if !self.profiles.contains_key(&name) {
+            if name != "claude" {
                 return Err(format!(
                     "agent.profile `{name}` has no [agent.profiles.{name}]"
                 ));
             }
-        };
-        let provider = match section.provider.as_deref().unwrap_or("anthropic") {
-            "anthropic" => ProviderKind::Anthropic,
-            "openai" => ProviderKind::OpenAi,
-            other => match engines::Dialect::parse(other) {
-                Some(dialect) => ProviderKind::Cli(dialect),
-                None => {
-                    return Err(format!(
-                        "agent.profiles.{name}.provider `{other}` is not anthropic, openai, claude-code, codex or cli"
-                    ));
-                }
-            },
-        };
-        let command = section.command.filter(|c| !c.trim().is_empty());
-        if provider == ProviderKind::Cli(engines::Dialect::Text) && command.is_none() {
-            return Err(format!("agent.profiles.{name}.command is required for cli"));
-        }
-        let timeout_secs = section.timeout_secs.unwrap_or(3600);
-        if !(10..=86_400).contains(&timeout_secs) {
-            return Err(format!(
-                "agent.profiles.{name}.timeout_secs {timeout_secs} is outside 10..=86400"
-            ));
-        }
-        let model = match (section.model.filter(|m| !m.trim().is_empty()), provider) {
-            (Some(model), _) => model,
-            (None, ProviderKind::Anthropic) => llm_infra::DEFAULT_MODEL.to_string(),
-            (None, ProviderKind::OpenAi) => {
-                return Err(format!(
-                    "agent.profiles.{name}.model is required for openai"
-                ));
-            }
-            (None, ProviderKind::Cli(_)) => String::new(),
-        };
-        let effort = match section.effort.as_deref() {
-            None => llm_infra::Effort::High,
-            Some(text) => llm_infra::Effort::parse(text).ok_or_else(|| {
-                format!(
-                    "agent.profiles.{name}.effort `{text}` is not low, medium, high, xhigh or max"
-                )
-            })?,
-        };
-        let base_url = section.base_url.filter(|url| !url.trim().is_empty());
-        if provider == ProviderKind::OpenAi && base_url.is_none() {
-            return Err(format!(
-                "agent.profiles.{name}.base_url is required for openai"
-            ));
+            self.profiles
+                .insert(name.clone(), ProfileSection::default());
         }
         let max_steps = self.max_steps.unwrap_or(50);
         if !(1..=500).contains(&max_steps) {
             return Err(format!("agent.max_steps {max_steps} is outside 1..=500"));
         }
+        let mut profiles = BTreeMap::new();
+        for (key, section) in self.profiles {
+            profiles.insert(key.clone(), resolve_profile(key, section)?);
+        }
         Ok(AgentSettings {
-            profile: Profile {
-                name,
-                provider,
-                model,
-                effort,
-                base_url,
-                command,
-                args: section.args,
-                timeout_secs,
-            },
+            profile: profiles[&name].clone(),
+            profiles,
             max_steps,
         })
     }
+}
+
+fn resolve_profile(name: String, section: ProfileSection) -> Result<Profile, String> {
+    let provider = match section.provider.as_deref().unwrap_or("anthropic") {
+        "anthropic" => ProviderKind::Anthropic,
+        "openai" => ProviderKind::OpenAi,
+        other => match engines::Dialect::parse(other) {
+            Some(dialect) => ProviderKind::Cli(dialect),
+            None => {
+                return Err(format!(
+                    "agent.profiles.{name}.provider `{other}` is not anthropic, openai, claude-code, codex or cli"
+                ));
+            }
+        },
+    };
+    let command = section.command.filter(|c| !c.trim().is_empty());
+    if provider == ProviderKind::Cli(engines::Dialect::Text) && command.is_none() {
+        return Err(format!("agent.profiles.{name}.command is required for cli"));
+    }
+    let timeout_secs = section.timeout_secs.unwrap_or(3600);
+    if !(10..=86_400).contains(&timeout_secs) {
+        return Err(format!(
+            "agent.profiles.{name}.timeout_secs {timeout_secs} is outside 10..=86400"
+        ));
+    }
+    let model = match (section.model.filter(|m| !m.trim().is_empty()), provider) {
+        (Some(model), _) => model,
+        (None, ProviderKind::Anthropic) => llm_infra::DEFAULT_MODEL.to_string(),
+        (None, ProviderKind::OpenAi) => {
+            return Err(format!(
+                "agent.profiles.{name}.model is required for openai"
+            ));
+        }
+        (None, ProviderKind::Cli(_)) => String::new(),
+    };
+    let effort = match section.effort.as_deref() {
+        None => llm_infra::Effort::High,
+        Some(text) => llm_infra::Effort::parse(text).ok_or_else(|| {
+            format!("agent.profiles.{name}.effort `{text}` is not low, medium, high, xhigh or max")
+        })?,
+    };
+    let base_url = section.base_url.filter(|url| !url.trim().is_empty());
+    if provider == ProviderKind::OpenAi && base_url.is_none() {
+        return Err(format!(
+            "agent.profiles.{name}.base_url is required for openai"
+        ));
+    }
+    Ok(Profile {
+        name,
+        provider,
+        model,
+        effort,
+        base_url,
+        command,
+        args: section.args,
+        timeout_secs,
+    })
 }
 
 pub(crate) fn dir() -> Option<PathBuf> {

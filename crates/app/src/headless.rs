@@ -19,6 +19,10 @@ pub(crate) struct Instruction<'a> {
     pub cwd: &'a Path,
     pub home: &'a Path,
     pub key: Option<String>,
+    pub parent: Option<&'a str>,
+    pub profile: Option<&'a crate::config::Profile>,
+    pub read_only: bool,
+    pub role: Option<Rule>,
 }
 
 pub(crate) struct Ran {
@@ -46,16 +50,17 @@ pub(crate) fn instruct(
 ) -> Result<Ran> {
     let rules = teams_infra::load_agent_rules(task.root)?;
     let policy = Policy {
-        read_only: rules.read_only,
+        read_only: rules.read_only || task.read_only,
         deny: rules.deny,
         allow_commands: rules.allow_commands,
         allow_actions: rules.allow_actions,
     };
-    let rule_files: Vec<Rule> = teams_infra::load_rule_files(task.root)
+    let mut rule_files: Vec<Rule> = teams_infra::load_rule_files(task.root)
         .into_iter()
         .map(|(name, text)| Rule { name, text })
         .collect();
-    let profile = &settings.agent.profile;
+    rule_files.extend(task.role);
+    let profile = task.profile.unwrap_or(&settings.agent.profile);
     let engine_name = if profile.model.is_empty() {
         profile.name.clone()
     } else {
@@ -69,7 +74,7 @@ pub(crate) fn instruct(
         blocks: Vec::new(),
     };
     let recorder = runs::RunStore::new(task.root)
-        .start(task.prompt, &engine_name, &environment.cwd, None)
+        .start(task.prompt, &engine_name, &environment.cwd, task.parent)
         .context("cannot start the run trace")?;
     let trace = Rc::new(RefCell::new(Trace::new(Some(recorder))));
     trace.borrow_mut().user(task.prompt);

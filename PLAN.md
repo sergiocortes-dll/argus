@@ -211,8 +211,10 @@ Goal: the developer plans and sends one instruction; agents do the rest inside t
 - F10-3 Engine per role (a pipeline stage picks its profile).
 
 ### Phase 11 — Pipelines
-- F11-1 Pipeline per team: stages, a role per stage (rules, tools, engine), gates.
-- F11-2 Default template ported from the C:\tekus flow (tasker, implementer, reviewer, pr-agent; gates G1/G2/G3).
+- F11-1 ✅ Pipeline per team (`crates/pipelines`): agent and action stages, a role, engine profile and read-only flag per stage, gates with approve / reject-with-feedback, saved outputs, resumable state, one Run per stage. Verified end to end on Claude Code.
+- F11-2 ✅ Templates: `generic` and `tekus` (worktree per ticket and repo, plan per repo at G2, implement, verify, review at G3; G1, the spec, stays manual planning).
+- F11-3 Pipelines panel in the app: runs, the gate each one waits on, approve or reject with feedback, open a stage's run.
+- F11-4 Built-in `deliver` (commit, push, PR) once Phase 12 lands.
 
 ### Phase 12 — Intake and delivery
 - F12-1 Start a run from a Jira/GitHub/Bitbucket issue; end with a PR; triage review comments back into the pipeline.

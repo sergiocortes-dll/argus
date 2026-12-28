@@ -66,8 +66,20 @@ const SPECS: &[Spec] = &[
                 "Branch name; the team's template when empty",
                 false,
             ),
+            (
+                "reuse",
+                "Any value returns the task's existing worktree instead of failing",
+                false,
+            ),
         ],
-        args: &["worktree", "new", "{task}", "{repo}", "--branch?{branch}"],
+        args: &[
+            "worktree",
+            "new",
+            "{task}",
+            "{repo}",
+            "--branch?{branch}",
+            "--reuse!{reuse}",
+        ],
     },
     Spec {
         name: "worktree.rm",
@@ -117,6 +129,9 @@ pub(crate) fn builtins(home: &Path, team: &str) -> Vec<Action> {
 }
 
 fn arg(template: &str) -> Arg {
+    if let Some((flag, input)) = template.split_once('!') {
+        return Arg::Switch(flag.to_string(), input.trim_matches(['{', '}']).to_string());
+    }
     if let Some((flag, input)) = template.split_once('?') {
         return Arg::Flag(flag.to_string(), input.trim_matches(['{', '}']).to_string());
     }
@@ -164,7 +179,7 @@ mod tests {
             for template in spec.args {
                 let used = match arg(template) {
                     Arg::Text(_) => continue,
-                    Arg::Input(name) | Arg::Flag(_, name) => name,
+                    Arg::Input(name) | Arg::Flag(_, name) | Arg::Switch(_, name) => name,
                 };
                 assert!(
                     spec.inputs.iter().any(|(n, _, _)| *n == used),

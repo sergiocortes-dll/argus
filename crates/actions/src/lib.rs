@@ -44,6 +44,7 @@ pub enum Arg {
     Text(String),
     Input(String),
     Flag(String, String),
+    Switch(String, String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +71,23 @@ pub struct Outcome {
     pub ok: bool,
     pub output: String,
     pub duration: Duration,
+    pub set: BTreeMap<String, String>,
+}
+
+pub const OUTPUT_VAR: &str = "ARGUS_OUTPUT";
+
+fn read_output(path: &Path) -> BTreeMap<String, String> {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let _ = std::fs::remove_file(path);
+    text.lines()
+        .filter_map(|line| line.split_once('='))
+        .map(|(k, v)| (k.trim().to_string(), v.trim_end().to_string()))
+        .filter(|(k, _)| {
+            !k.is_empty()
+                && k.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        })
+        .collect()
 }
 
 pub fn actions_dir(team_root: &Path) -> PathBuf {
@@ -219,6 +237,11 @@ impl Action {
                         Arg::Input(name) => {
                             cmd.arg(values.get(name).map_or("", String::as_str));
                         }
+                        Arg::Switch(flag, name) => {
+                            if values.get(name).is_some_and(|v| !v.is_empty()) {
+                                cmd.arg(flag);
+                            }
+                        }
                         Arg::Flag(flag, name) => {
                             if let Some(value) = values.get(name).filter(|v| !v.is_empty()) {
                                 cmd.args([flag, value]);
@@ -230,7 +253,16 @@ impl Action {
                 cmd
             }
         };
-        cmd.current_dir(team_root).env("ARGUS_TEAM_ROOT", team_root);
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let output_file = std::env::temp_dir().join(format!(
+            "argus-output-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_file(&output_file);
+        cmd.current_dir(team_root)
+            .env("ARGUS_TEAM_ROOT", team_root)
+            .env(OUTPUT_VAR, &output_file);
         for (name, value) in &values {
             cmd.env(env_name(name), value);
         }
@@ -244,6 +276,7 @@ impl Action {
             ok,
             output,
             duration: started.elapsed(),
+            set: read_output(&output_file),
         })
     }
 }

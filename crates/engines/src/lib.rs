@@ -335,7 +335,7 @@ mod tests {
         assert!(
             args(&claude, &request)
                 .join(" ")
-                .contains("--permission-mode plan")
+                .contains("--permission-mode default --disallowedTools=Edit,Write,NotebookEdit,Read(**/secrets/**)")
         );
         let codex = CliEngine {
             dialect: Dialect::Codex,

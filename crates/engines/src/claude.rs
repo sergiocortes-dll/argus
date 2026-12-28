@@ -23,7 +23,7 @@ pub(crate) fn args(cmd: &mut Command, engine: &CliEngine, request: &Request) {
     }
     let policy = request.policy;
     let mode = if policy.read_only {
-        "plan"
+        "default"
     } else {
         "acceptEdits"
     };
@@ -43,12 +43,22 @@ pub(crate) fn args(cmd: &mut Command, engine: &CliEngine, request: &Request) {
             ]
         })
         .collect();
+    let denied: Vec<String> = if policy.read_only {
+        ["Edit", "Write", "NotebookEdit"]
+            .map(String::from)
+            .into_iter()
+            .chain(denied)
+            .collect()
+    } else {
+        denied
+    };
     if !denied.is_empty() {
         cmd.arg(format!("--disallowedTools={}", denied.join(",")));
     }
     let allowed: Vec<String> = policy
         .allow_commands
         .iter()
+        .filter(|_| !policy.read_only)
         .map(|command| command.trim())
         .filter(|command| !command.is_empty())
         .map(|command| format!("Bash({command}:*)"))

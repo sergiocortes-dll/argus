@@ -1,0 +1,70 @@
+description = "Tekus ticket flow: worktree per ticket and repository, plan per repository, implementation, verification and review; you approve the plan and the result before commit and PR."
+
+[[inputs]]
+name = "task"
+description = "Ticket id, such as TSK-4675"
+required = true
+
+[[inputs]]
+name = "repo"
+description = "Repository of the team"
+required = true
+
+[[stages]]
+name = "worktree"
+action = "worktree.new"
+inputs = { task = "{task}", repo = "{repo}", reuse = "yes" }
+
+[[stages]]
+name = "plan"
+role = "planner"
+cwd = "{worktree}"
+read_only = true
+save = "{team_root}/tasks/{task}/plan-{repo}.md"
+prompt = """
+Write plan-{repo}.md for ticket {task} in {repo}. Do not edit any file: your reply is saved as the plan.
+
+Instruction: {instruction}
+
+The ticket spec is {team_root}/tasks/{task}/spec.md when it exists; follow it and the team rules. The plan names the files to change, the steps in order, the tests to write first, the migration or configuration needs, and the risks. End with a task list (tasks-{repo}) of small, verifiable steps."""
+gate = "G2: approve the plan"
+
+[[stages]]
+name = "implement"
+role = "implementer"
+cwd = "{worktree}"
+prompt = """
+Implement ticket {task} in {repo} following the approved plan, story by story, tests first. Follow the team rules and the repository's conventions. Do not commit, push or open a PR.
+
+Plan:
+{plan.output}
+
+End with what you changed, the verification you ran and its results."""
+
+[[stages]]
+name = "verify"
+action = "verify"
+inputs = { repo = "{repo}", worktree = "{worktree}" }
+optional = true
+
+[[stages]]
+name = "review"
+role = "reviewer"
+cwd = "{worktree}"
+read_only = true
+save = "{team_root}/tasks/{task}/review-{repo}.md"
+prompt = """
+Review the uncommitted diff of ticket {task} in {repo} (git status, git diff) against the spec ({team_root}/tasks/{task}/spec.md when it exists), the plan and the team rules. Do not edit files.
+
+Plan:
+{plan.output}
+
+Return severity-ranked findings (blocker, major, minor) with file and line and the fix you suggest, or say there are no findings."""
+gate = "G3: approve the result before commit and PR"
+back = "implement"
+
+[[stages]]
+name = "deliver"
+action = "deliver"
+inputs = { task = "{task}", repo = "{repo}", worktree = "{worktree}" }
+optional = true
