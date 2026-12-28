@@ -188,12 +188,35 @@ Exit: `vim`, `htop` and `claude` run correctly on 3 OSes.
 - F6-9 Model profiles in config; API keys in keyring.
 
 ### Phase 7 — Polish and packaging
-- F7-1 Conversation history per team.
+- F7-1 Conversation history per team: covered by Runs (F8-1).
 - F7-2 RAM/CPU budget checked in CI.
-- F7-3 Packaging: MSI/winget, `.dmg`, AppImage/deb.
+- F7-3 Packaging: MSI/NSIS, `.dmg`, AppImage/deb; winget after the first release.
 
-### Phase 8 — Extras
-MCP client (`rmcp`), saved workflows, AI autocomplete, shareable themes, GitLab / Azure DevOps adapters.
+## Software factory (from 2026-12-28)
+
+Goal: the developer plans and sends one instruction; agents do the rest inside the team's rules and stop at gates for approval. Deterministic steps are scripts in the app, never improvised by an agent. Every step is traced.
+
+### Phase 8 — Runs (trace)
+- F8-1 Run = one instruction: append-only event log + summary per team; Runs panel and `argus runs`.
+
+### Phase 9 — Actions (deterministic scripts)
+- F9-1 Action manifests in `<team>/actions/*.toml`: typed inputs, a script, timeout; discovery and validation.
+- F9-2 Run an action from the CLI and from a palette; each invocation is a Run.
+- F9-3 Built-in actions over the Teams use cases (worktree, repos, git).
+- F9-4 Agents call actions as a tool; `allow_actions` in the team policy.
+
+### Phase 10 — Engines
+- F10-1 Engine port: Claude Code headless (`claude -p`, stream-json) first, then the Anthropic API and local models. Argus keeps permissions, worktree boundary and the trace.
+
+### Phase 11 — Pipelines
+- F11-1 Pipeline per team: stages, a role per stage (rules, tools, engine), gates.
+- F11-2 Default template ported from the C:\tekus flow (tasker, implementer, reviewer, pr-agent; gates G1/G2/G3).
+
+### Phase 12 — Intake and delivery
+- F12-1 Start a run from a Jira/GitHub/Bitbucket issue; end with a PR; triage review comments back into the pipeline.
+
+### Later
+MCP client (`rmcp`), AI autocomplete, shareable themes, GitLab / Azure DevOps adapters.
 
 ## 8. Risks
 
