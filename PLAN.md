@@ -206,7 +206,9 @@ Goal: the developer plans and sends one instruction; agents do the rest inside t
 - F9-4 Agents call actions as a tool; `allow_actions` in the team policy.
 
 ### Phase 10 — Engines
-- F10-1 Engine port: Claude Code headless (`claude -p`, stream-json) first, then the Anthropic API and local models. Argus keeps permissions, worktree boundary and the trace.
+- F10-1 ✅ Engine port: any agent CLI is an engine (`crates/engines`): Claude Code (verified end to end), Codex (from its documented JSON events), or any command speaking plain text; the built-in agent over the Anthropic API or OpenAI-compatible servers stays. Argus keeps the team policy, the working folder and the trace. `argus agent run` runs one instruction headless.
+- F10-2 Interactive approvals for CLI engines (Claude Code `--permission-prompt-tool` through a local MCP server) and Actions exposed to them as tools.
+- F10-3 Engine per role (a pipeline stage picks its profile).
 
 ### Phase 11 — Pipelines
 - F11-1 Pipeline per team: stages, a role per stage (rules, tools, engine), gates.

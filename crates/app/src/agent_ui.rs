@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use agent::{
     Agent, AgentEvent, Approval, Approver, Environment, Outcome, Policy, RecentBlock, Rule,
-    briefing, system_prompt,
+    briefing, system_prompt, team_context,
 };
 use llm::{Cancel, Conversation, LlmError, LlmProvider, StreamEvent, Usage};
 use render::GridCell;
@@ -45,7 +45,17 @@ pub(crate) enum Kind {
     Error,
 }
 
-pub(crate) struct ChatBox(Box<dyn Conversation>);
+pub(crate) enum Session {
+    Chat(Box<dyn Conversation>),
+    Engine(String),
+}
+
+enum Backend {
+    Llm(Arc<dyn LlmProvider>),
+    Cli(engines::CliEngine),
+}
+
+pub(crate) struct ChatBox(Option<Session>);
 
 impl fmt::Debug for ChatBox {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -78,7 +88,7 @@ pub(crate) struct AgentView {
     scroll: usize,
     running: Option<Running>,
     pending: Option<Pending>,
-    chat: Option<Box<dyn Conversation>>,
+    chat: Option<Session>,
     usage: Usage,
     focus: Option<RecentBlock>,
     run: Option<String>,
@@ -501,14 +511,22 @@ impl App {
             }
             return;
         }
-        let provider = match self.llm_provider() {
-            Ok(provider) => provider,
-            Err(error) => {
-                if let Some(view) = &mut self.agent {
-                    view.push(Kind::Error, error);
+        let cli = self
+            .fake_llm
+            .is_none()
+            .then(|| self.settings.agent.profile.engine())
+            .flatten();
+        let backend = match cli {
+            Some(engine) => Backend::Cli(engine),
+            None => match self.llm_provider() {
+                Ok(provider) => Backend::Llm(provider),
+                Err(error) => {
+                    if let Some(view) = &mut self.agent {
+                        view.push(Kind::Error, error);
+                    }
+                    return;
                 }
-                return;
-            }
+            },
         };
         let team = self
             .teams
@@ -596,14 +614,11 @@ impl App {
         });
         let chat = view.chat.take();
         let parent = chat.as_ref().and(view.run.clone());
-        let system = system_prompt(team_name.as_deref(), &rules);
+        let system = match &backend {
+            Backend::Llm(_) => system_prompt(team_name.as_deref(), &rules),
+            Backend::Cli(_) => team_context(team_name.as_deref(), &rules),
+        };
         thread::spawn(move || {
-            let mut tools = agent_infra::tools(&root);
-            if let Some(tool) = action_tool {
-                tools.push(std::sync::Arc::new(tool));
-            }
-            let agent = Agent::new(tools, policy, max_steps);
-            let mut chat = chat.unwrap_or_else(|| provider.start(&system, &agent.specs()));
             let environment = Environment {
                 os: std::env::consts::OS.to_string(),
                 shell,
@@ -618,30 +633,60 @@ impl App {
             let trace = Rc::new(RefCell::new(Trace::new(recorder)));
             trace.borrow_mut().user(&prompt);
             let run = trace.borrow().id();
-            let mut approver = UiApprover {
-                proxy: proxy.clone(),
-                id,
-                cancel: cancel.clone(),
-                trace: trace.clone(),
-            };
             let events = proxy.clone();
-            let result = agent.run(
-                &mut *chat,
-                briefing(&environment, &prompt),
-                &mut approver,
-                &cancel,
-                &mut |event| {
-                    trace.borrow_mut().event(&event);
-                    let _ = events.send_event(AppEvent::Agent(id, AgentMsg::Event(event)));
-                },
-            );
-            drop(approver);
+            let mut on = |event: AgentEvent| {
+                trace.borrow_mut().event(&event);
+                let _ = events.send_event(AppEvent::Agent(id, AgentMsg::Event(event)));
+            };
+            let (result, session) = match backend {
+                Backend::Llm(provider) => {
+                    let mut tools = agent_infra::tools(&root);
+                    if let Some(tool) = action_tool {
+                        tools.push(std::sync::Arc::new(tool));
+                    }
+                    let agent = Agent::new(tools, policy, max_steps);
+                    let mut chat = match chat {
+                        Some(Session::Chat(chat)) => chat,
+                        _ => provider.start(&system, &agent.specs()),
+                    };
+                    let mut approver = UiApprover {
+                        proxy: proxy.clone(),
+                        id,
+                        cancel: cancel.clone(),
+                        trace: trace.clone(),
+                    };
+                    let result = agent.run(
+                        &mut *chat,
+                        briefing(&environment, &prompt),
+                        &mut approver,
+                        &cancel,
+                        &mut on,
+                    );
+                    (result, Some(Session::Chat(chat)))
+                }
+                Backend::Cli(engine) => {
+                    let resume = match chat {
+                        Some(Session::Engine(session)) => Some(session),
+                        _ => None,
+                    };
+                    let prompt = briefing(&environment, &prompt);
+                    let request = engines::Request {
+                        prompt: &prompt,
+                        system: &system,
+                        cwd: &root,
+                        resume: resume.as_deref(),
+                        policy: &policy,
+                    };
+                    let finish = engine.run(&request, &cancel, &mut on);
+                    (finish.outcome, finish.session.map(Session::Engine))
+                }
+            };
             if let Ok(trace) = Rc::try_unwrap(trace) {
                 trace.into_inner().finish(&result);
             }
             let _ = proxy.send_event(AppEvent::Agent(
                 id,
-                AgentMsg::Done(result, ChatBox(chat), run),
+                AgentMsg::Done(result, ChatBox(session), run),
             ));
         });
         self.pacer.mark_dirty();
@@ -683,25 +728,7 @@ impl App {
             return Ok(provider.clone());
         }
         let key = self.agent_key_for(&profile.name)?;
-        let provider: Arc<dyn LlmProvider> = match profile.provider {
-            ProviderKind::Anthropic => Arc::new(
-                llm_infra::Anthropic::new(llm_infra::AnthropicConfig {
-                    model: profile.model.clone(),
-                    effort: profile.effort,
-                    api_key: key,
-                    base_url: profile.base_url.clone(),
-                    max_retries: None,
-                })
-                .map_err(|error| {
-                    format!("{error}. Sign in with `ant auth login`, set ANTHROPIC_API_KEY, or run `argus agent key {}`", profile.name)
-                })?,
-            ),
-            ProviderKind::OpenAi => Arc::new(llm_infra::OpenAi::new(llm_infra::OpenAiConfig {
-                base_url: profile.base_url.clone().unwrap_or_default(),
-                model: profile.model.clone(),
-                api_key: key,
-            })),
-        };
+        let provider = build_provider(&profile, key)?;
         self.llm = Some((profile, provider.clone()));
         Ok(provider)
     }
@@ -740,10 +767,10 @@ impl App {
                 view.pending = None;
                 match result {
                     Ok(Outcome::Done(_)) => {
-                        view.chat = Some(chat);
+                        view.chat = chat;
                     }
                     Ok(Outcome::Stopped(reason)) => {
-                        view.chat = Some(chat);
+                        view.chat = chat;
                         view.push(Kind::Note, format!("stopped: {reason}"));
                     }
                     Err(LlmError::Cancelled) => {
@@ -768,7 +795,34 @@ pub(crate) fn agent_key_name(profile: &str) -> String {
     format!("argus/agent/{profile}")
 }
 
-fn git_status(root: &std::path::Path) -> Option<String> {
+pub(crate) fn build_provider(
+    profile: &crate::config::Profile,
+    key: Option<String>,
+) -> Result<Arc<dyn LlmProvider>, String> {
+    let provider: Arc<dyn LlmProvider> = match profile.provider {
+            ProviderKind::Anthropic => Arc::new(
+                llm_infra::Anthropic::new(llm_infra::AnthropicConfig {
+                    model: profile.model.clone(),
+                    effort: profile.effort,
+                    api_key: key,
+                    base_url: profile.base_url.clone(),
+                    max_retries: None,
+                })
+                .map_err(|error| {
+                    format!("{error}. Sign in with `ant auth login`, set ANTHROPIC_API_KEY, or run `argus agent key {}`", profile.name)
+                })?,
+            ),
+            ProviderKind::Cli(_) => return Err("a CLI engine has no API provider".into()),
+            ProviderKind::OpenAi => Arc::new(llm_infra::OpenAi::new(llm_infra::OpenAiConfig {
+                base_url: profile.base_url.clone().unwrap_or_default(),
+                model: profile.model.clone(),
+                api_key: key,
+            })),
+        };
+    Ok(provider)
+}
+
+pub(crate) fn git_status(root: &std::path::Path) -> Option<String> {
     let mut command = Command::new("git");
     command
         .args(["status", "--short", "--branch"])

@@ -19,8 +19,9 @@ pub(crate) const COMMANDS: [&str; 8] = [
 ];
 const TOKEN_VAR: &str = "ARGUS_GIT_TOKEN";
 const AGENT_KEY_VAR: &str = "ARGUS_AGENT_KEY";
-const VALUED: [&str; 9] = [
+const VALUED: [&str; 10] = [
     "--user",
+    "--cwd",
     "--root",
     "--template",
     "--name",
@@ -36,7 +37,7 @@ const USAGE: &str = "usage:
   argus task list | new <id> <title...> --type <type> [--sprint <sprint>] | close <id>
   argus worktree list | new <task> <repo> [--branch <branch>] | rm <task> <repo> [--force]
   argus git status | disconnect | connect <github|bitbucket> <workspace> [--user <email>] [--branch <base>]
-  argus agent key <profile> | forget <profile>
+  argus agent key <profile> | forget <profile> | run <instruction...> [--cwd <dir>]
   argus runs list | show <id>
   argus action list | run <name> [input=value...]
   git connect reads the token from ARGUS_GIT_TOKEN or the first line of stdin;
@@ -50,6 +51,13 @@ fn one_line(text: &str) -> String {
         format!("{}…", line.chars().take(79).collect::<String>())
     } else {
         line.to_string()
+    }
+}
+
+fn plain(path: PathBuf) -> PathBuf {
+    match path.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
+        Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
+        _ => path,
     }
 }
 
@@ -231,6 +239,51 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
             println!(
                 "Connected {name} to {provider} {workspace}; the token is in the OS credential store"
             );
+        }
+        ["agent", "run", ..] if p.words.len() > 2 => {
+            let prompt = p.words[2..].join(" ");
+            let name = team()?;
+            let root = store.root(&name)?.context("team has no root")?;
+            let cwd = match p.flags.get("--cwd") {
+                Some(dir) => PathBuf::from(dir),
+                None => std::env::current_dir()?,
+            };
+            let cwd = plain(
+                cwd.canonicalize()
+                    .with_context(|| format!("{} is not a folder", cwd.display()))?,
+            );
+            let settings = crate::config::path()
+                .map(|path| crate::config::load(&path))
+                .transpose()
+                .map_err(anyhow::Error::msg)?
+                .unwrap_or_default();
+            let key = env
+                .secrets
+                .get(&crate::agent_ui::agent_key_name(
+                    &settings.agent.profile.name,
+                ))?
+                .map(|credential| credential.token);
+            let ran = crate::headless::instruct(
+                &settings,
+                crate::headless::Instruction {
+                    prompt: &prompt,
+                    team: &name.to_string(),
+                    root: &root,
+                    cwd: &cwd,
+                    home: &env.home,
+                    key,
+                },
+                &mut crate::headless::print_event,
+            )?;
+            println!();
+            if let Some(run) = &ran.run {
+                println!("run {run}");
+            }
+            match ran.result {
+                Ok(agent::Outcome::Done(_)) => {}
+                Ok(agent::Outcome::Stopped(reason)) => bail!("stopped: {reason}"),
+                Err(error) => bail!("{error}"),
+            }
         }
         ["agent", "key", profile] => {
             let key = read_token(AGENT_KEY_VAR)?;
@@ -438,4 +491,20 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
         _ => bail!("{USAGE}"),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verbatim_prefixes_are_dropped_except_unc() {
+        assert_eq!(
+            plain(PathBuf::from(r"\\?\C:\work")),
+            PathBuf::from(r"C:\work")
+        );
+        let unc = PathBuf::from(r"\\?\UNC\host\share");
+        assert_eq!(plain(unc.clone()), unc);
+        assert_eq!(plain(PathBuf::from("/home/me")), PathBuf::from("/home/me"));
+    }
 }

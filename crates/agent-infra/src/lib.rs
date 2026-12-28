@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use agent::Tool;
 
-pub use command::{RunCommand, run_process};
+pub use command::{Ended, RunCommand, run_process, stream_process};
 pub use files::{EditFile, ListDir, ReadFile, Search, Workspace, WriteFile, diff};
 
 pub fn tools(root: impl Into<PathBuf>) -> Vec<Arc<dyn Tool>> {

@@ -255,6 +255,7 @@ dependencies = [
  "arboard",
  "diag",
  "embed-resource",
+ "engines",
  "env_logger",
  "llm",
  "llm-infra",
@@ -826,6 +827,16 @@ dependencies = [
  "toml 1.2.2+spec-1.1.0",
  "vswhom",
  "winreg 0.56.0",
+]
+
+[[package]]
+name = "engines"
+version = "0.1.0"
+dependencies = [
+ "agent",
+ "agent-infra",
+ "llm",
+ "serde_json",
 ]
 
 [[package]]

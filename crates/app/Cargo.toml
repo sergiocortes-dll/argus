@@ -36,6 +36,7 @@ agent.workspace = true
 agent-infra.workspace = true
 runs.workspace = true
 actions.workspace = true
+engines.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

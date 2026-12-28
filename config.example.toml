@@ -85,3 +85,19 @@ ansi = [
 # provider = "openai"        # any OpenAI-compatible server, such as Ollama
 # base_url = "http://127.0.0.1:11434/v1"
 # model = "qwen3"
+#
+# Agent CLIs run headless as the engine, signed in with their own login.
+# Argus passes the team rules and policy, runs them in the working folder and
+# records the run; anything the policy does not allow is denied, not asked.
+# [agent.profiles.cc]
+# provider = "claude-code"   # claude -p, stream-json
+# model = "sonnet"           # optional
+#
+# [agent.profiles.codex]
+# provider = "codex"         # codex exec --json
+#
+# [agent.profiles.other]
+# provider = "cli"           # any command: prompt on stdin, stdout as the reply
+# command = "my-agent"
+# args = ["--quiet"]
+# timeout_secs = 3600

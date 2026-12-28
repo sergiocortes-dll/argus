@@ -25,6 +25,7 @@ pub(crate) struct Settings {
 pub(crate) enum ProviderKind {
     Anthropic,
     OpenAi,
+    Cli(engines::Dialect),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +35,27 @@ pub(crate) struct Profile {
     pub model: String,
     pub effort: llm_infra::Effort,
     pub base_url: Option<String>,
+    pub command: Option<String>,
+    pub args: Vec<String>,
+    pub timeout_secs: u64,
+}
+
+impl Profile {
+    pub(crate) fn engine(&self) -> Option<engines::CliEngine> {
+        let ProviderKind::Cli(dialect) = self.provider else {
+            return None;
+        };
+        Some(engines::CliEngine {
+            dialect,
+            program: self
+                .command
+                .clone()
+                .unwrap_or_else(|| dialect.program().to_string()),
+            model: (!self.model.is_empty()).then(|| self.model.clone()),
+            args: self.args.clone(),
+            timeout: std::time::Duration::from_secs(self.timeout_secs),
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +96,9 @@ struct ProfileSection {
     model: Option<String>,
     effort: Option<String>,
     base_url: Option<String>,
+    command: Option<String>,
+    args: Vec<String>,
+    timeout_secs: Option<u64>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -229,12 +254,25 @@ impl AgentSection {
         let provider = match section.provider.as_deref().unwrap_or("anthropic") {
             "anthropic" => ProviderKind::Anthropic,
             "openai" => ProviderKind::OpenAi,
-            other => {
-                return Err(format!(
-                    "agent.profiles.{name}.provider `{other}` is not anthropic or openai"
-                ));
-            }
+            other => match engines::Dialect::parse(other) {
+                Some(dialect) => ProviderKind::Cli(dialect),
+                None => {
+                    return Err(format!(
+                        "agent.profiles.{name}.provider `{other}` is not anthropic, openai, claude-code, codex or cli"
+                    ));
+                }
+            },
         };
+        let command = section.command.filter(|c| !c.trim().is_empty());
+        if provider == ProviderKind::Cli(engines::Dialect::Text) && command.is_none() {
+            return Err(format!("agent.profiles.{name}.command is required for cli"));
+        }
+        let timeout_secs = section.timeout_secs.unwrap_or(3600);
+        if !(10..=86_400).contains(&timeout_secs) {
+            return Err(format!(
+                "agent.profiles.{name}.timeout_secs {timeout_secs} is outside 10..=86400"
+            ));
+        }
         let model = match (section.model.filter(|m| !m.trim().is_empty()), provider) {
             (Some(model), _) => model,
             (None, ProviderKind::Anthropic) => llm_infra::DEFAULT_MODEL.to_string(),
@@ -243,6 +281,7 @@ impl AgentSection {
                     "agent.profiles.{name}.model is required for openai"
                 ));
             }
+            (None, ProviderKind::Cli(_)) => String::new(),
         };
         let effort = match section.effort.as_deref() {
             None => llm_infra::Effort::High,
@@ -269,6 +308,9 @@ impl AgentSection {
                 model,
                 effort,
                 base_url,
+                command,
+                args: section.args,
+                timeout_secs,
             },
             max_steps,
         })

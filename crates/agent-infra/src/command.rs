@@ -135,6 +135,92 @@ pub fn run_process(mut cmd: Command, timeout: Duration, cancel: &Cancel) -> Resu
     }
 }
 
+#[derive(Debug)]
+pub struct Ended {
+    pub code: Option<i32>,
+    pub stopped: Option<String>,
+    pub stderr: String,
+}
+
+pub fn stream_process(
+    mut cmd: Command,
+    input: &str,
+    timeout: Duration,
+    cancel: &Cancel,
+    on_line: &mut dyn FnMut(&str),
+) -> Result<Ended, String> {
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|error| format!("cannot start {:?}: {error}", cmd.get_program()))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let input = input.to_string();
+        thread::spawn(move || {
+            use std::io::Write;
+            let _ = stdin.write_all(input.as_bytes());
+        });
+    }
+    let (lines, received) = std::sync::mpsc::channel::<String>();
+    let stdout = child.stdout.take();
+    let reader = thread::spawn(move || {
+        use std::io::BufRead;
+        if let Some(stdout) = stdout {
+            for line in std::io::BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if lines.send(line).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+    let stderr = drain(child.stderr.take());
+    let started = Instant::now();
+    let mut stopped = None;
+    let code = loop {
+        match received.recv_timeout(Duration::from_millis(20)) {
+            Ok(line) => {
+                on_line(&line);
+                continue;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                break child.wait().map_err(|error| error.to_string())?.code();
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if cancel.cancelled() || started.elapsed() > timeout {
+            stopped = Some(if cancel.cancelled() {
+                "cancelled".to_string()
+            } else {
+                format!("timed out after {}s and was killed", timeout.as_secs())
+            });
+            kill(&mut child);
+            break None;
+        }
+    };
+    let _ = reader.join();
+    for line in received.try_iter() {
+        on_line(&line);
+    }
+    Ok(Ended {
+        code,
+        stopped,
+        stderr: stderr.join().unwrap_or_default(),
+    })
+}
+
 fn kill(child: &mut Child) {
     #[cfg(windows)]
     {
