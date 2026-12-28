@@ -15,6 +15,7 @@ pub(crate) enum Job {
     Listed(Result<Vec<Remote>, String>),
     Cloned(Result<(String, String), String>),
     Action(String, Result<crate::trace::ActionRun, String>),
+    Pipeline(Box<Result<(pipelines::Pipeline, pipelines::State), String>>),
 }
 
 fn flatten<T>(result: Result<T>) -> Result<T, String> {
@@ -99,8 +100,18 @@ impl App {
     }
 
     pub(crate) fn submit(&mut self, ask: Ask, text: String) {
-        if let Ask::ActionInput(name, values) = ask {
-            return self.submit_action_input(name, values, text.trim().to_owned());
+        match ask {
+            Ask::ActionInput(name, values) => {
+                return self.submit_action_input(name, values, text.trim().to_owned());
+            }
+            Ask::PipelineInput(name, values) => {
+                return self.submit_pipeline_input(name, values, text.trim().to_owned());
+            }
+            Ask::PipelineFeedback(id) => {
+                let feedback = text.trim().to_owned();
+                return self.approve_pipeline(&id, Some(feedback));
+            }
+            _ => {}
         }
         let text = text.trim().to_owned();
         if text.is_empty() {
@@ -122,7 +133,7 @@ impl App {
                 Ask::Token(provider, workspace, Some(text)),
                 "Bitbucket API token with the read:repository scope (Ctrl+V pastes)",
             ),
-            Ask::ActionInput(..) => {}
+            Ask::ActionInput(..) | Ask::PipelineInput(..) | Ask::PipelineFeedback(_) => {}
             Ask::Token(provider, workspace, user) => {
                 let mut panel = Panel::new("Git provider", format!("Connecting to {provider}…"));
                 panel.note = Some(format!("{provider} {workspace}"));
@@ -211,6 +222,7 @@ impl App {
                 }
             }
             Job::Action(name, result) => self.action_done(&name, result),
+            Job::Pipeline(result) => self.pipeline_done(*result),
             Job::Connected(Err(e)) | Job::Listed(Err(e)) | Job::Cloned(Err(e)) => {
                 panel.note = None;
                 panel.empty = "Nothing to show".into();

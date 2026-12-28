@@ -18,6 +18,7 @@ mod links;
 mod pane;
 mod panel;
 mod pipeline;
+mod pipelines_ui;
 mod placement;
 mod pointer;
 mod remotes;
@@ -355,6 +356,10 @@ impl App {
             }
             Action::Actions => {
                 self.open_actions_panel();
+                false
+            }
+            Action::Pipelines => {
+                self.open_pipelines_panel();
                 false
             }
         };

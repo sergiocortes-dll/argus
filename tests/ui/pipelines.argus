@@ -1,0 +1,55 @@
+wait-for PS C:\
+cli team new acme
+type cd '{home}/teams/acme'
+key enter
+wait-blocks 1
+key ctrl+shift+p
+expect No pipelines yet
+key escape
+type Set-Content actions/hello.ps1 'Write-Output "hello $env:ARGUS_INPUT_WHO"; Add-Content $env:ARGUS_OUTPUT "greeting=hi-$env:ARGUS_INPUT_WHO"'
+key enter
+wait-blocks 2
+type Set-Content actions/hello.toml "description = 'Greet'`nrun = 'hello.ps1'`n[[inputs]]`nname = 'who'"
+key enter
+wait-blocks 3
+type Set-Content actions/echo.ps1 'Write-Output "echo $env:ARGUS_INPUT_TEXT"'
+key enter
+wait-blocks 4
+type Set-Content actions/echo.toml "description = 'Echo'`nrun = 'echo.ps1'`n[[inputs]]`nname = 'text'"
+key enter
+wait-blocks 5
+type New-Item -ItemType Directory pipelines | Out-Null; Set-Content pipelines/greet.toml "description = 'Greet then echo'`n[[inputs]]`nname = 'who'`nrequired = true`n[[stages]]`nname = 'greet'`naction = 'hello'`ninputs = { who = '{who}' }`ngate = 'Approve the greeting'`n[[stages]]`nname = 'echo'`naction = 'echo'`ninputs = { text = '{greeting} {instruction}' }"
+key enter
+wait-blocks 6
+key ctrl+shift+p
+expect start greet        Greet then echo
+type greet
+key enter
+expect who:
+type world
+key enter
+expect What should greet do?
+type loudly
+key enter
+wait-for ✓ approve: Approve the greeting
+expect ✓ greet      hello world
+shot waiting
+key enter
+wait-for · greet · done
+expect ✓ echo       echo hi-world loudly
+shot done
+key escape
+key ctrl+shift+p
+type start
+key enter
+type moon
+key enter
+type quietly
+key enter
+wait-for ✗ reject, with feedback to redo the work
+key down
+key enter
+expect What must change?
+key enter
+wait-for greet was rejected
+shot rejected

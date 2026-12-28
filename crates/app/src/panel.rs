@@ -20,6 +20,8 @@ pub(crate) enum Ask {
     User(GitProvider, String),
     Token(GitProvider, String, Option<String>),
     ActionInput(String, Vec<(String, String)>),
+    PipelineInput(String, Vec<(String, String)>),
+    PipelineFeedback(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +37,10 @@ pub(crate) enum Pick {
     Clone(RemoteRepo),
     Run(String),
     Action(String),
+    Pipeline(String),
+    PipelineStart(String),
+    PipelineApprove(String),
+    PipelineReject(String),
 }
 
 pub(crate) struct Prompt {

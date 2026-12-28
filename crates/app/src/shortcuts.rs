@@ -24,6 +24,7 @@ pub(crate) enum Action {
     Agent,
     Runs,
     Actions,
+    Pipelines,
 }
 
 const ACTIONS: &[(&str, Action)] = &[
@@ -49,6 +50,7 @@ const ACTIONS: &[(&str, Action)] = &[
     ("agent", Action::Agent),
     ("runs", Action::Runs),
     ("actions", Action::Actions),
+    ("pipelines", Action::Pipelines),
 ];
 
 #[cfg(not(target_os = "macos"))]
@@ -75,6 +77,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("agent", "ctrl+space"),
     ("runs", "ctrl+shift+r"),
     ("actions", "ctrl+shift+a"),
+    ("pipelines", "ctrl+shift+p"),
 ];
 
 #[cfg(target_os = "macos")]
@@ -101,6 +104,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("agent", "ctrl+space"),
     ("runs", "cmd+shift+r"),
     ("actions", "cmd+shift+a"),
+    ("pipelines", "cmd+shift+p"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

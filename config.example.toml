@@ -63,6 +63,9 @@ ansi = [
 # copy_command = "ctrl+alt+shift+c"
 # agent opens the agent; on a selected failed block it offers to explain and fix it.
 # agent = "ctrl+space"
+# runs = "ctrl+shift+r"
+# actions = "ctrl+shift+a"
+# pipelines = "ctrl+shift+p"
 
 [gpu]
 # Vulkan drivers Argus may load, e.g. "*amd*" to keep a hybrid laptop's
