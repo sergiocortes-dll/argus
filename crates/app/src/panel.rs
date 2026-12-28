@@ -32,6 +32,7 @@ pub(crate) enum Pick {
     Submit(Ask, String),
     Remotes,
     Clone(RemoteRepo),
+    Run(String),
 }
 
 pub(crate) struct Prompt {

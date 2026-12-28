@@ -24,6 +24,7 @@ wait-for Done: note.txt is written.
 wait-for Enter sends · Esc closes
 expect ✓ write_file: wrote note.txt
 expect ✓ list_dir:
+expect run 20
 shot done
 key escape
 expect-not agent · claude
@@ -40,3 +41,15 @@ expect › Explain why this command failed and how to fix it.
 key enter
 wait-for Exit code 3 comes from cmd.
 shot fix
+wait-for Enter sends · Esc closes
+key ctrl+shift+r
+expect Runs ›
+expect done        try again
+shot runs
+type try
+key enter
+expect run 20
+expect replay; Enter starts a new conversation
+expect allowed: write_file note.txt
+expect ✓ write_file: wrote note.txt
+shot replay

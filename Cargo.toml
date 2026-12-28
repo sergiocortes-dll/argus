@@ -45,6 +45,7 @@ llm = { path = "crates/llm" }
 llm-infra = { path = "crates/llm-infra" }
 agent = { path = "crates/agent" }
 agent-infra = { path = "crates/agent-infra" }
+runs = { path = "crates/runs" }
 anthropic = { version = "0.2", default-features = false, features = ["native-tls", "rt-tokio"] }
 tokio = { version = "1", features = ["rt", "macros", "time"] }
 ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }

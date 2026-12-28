@@ -1,6 +1,8 @@
+use std::cell::RefCell;
 use std::fmt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread;
@@ -18,6 +20,7 @@ use winit::event_loop::EventLoopProxy;
 
 use crate::config::{Profile, ProviderKind};
 use crate::shortcuts::Action;
+use crate::trace::Trace;
 use crate::view::{ACTIVE_FG, TAB_BG, TAB_FG, cell};
 use crate::{App, AppEvent};
 
@@ -54,7 +57,7 @@ impl fmt::Debug for ChatBox {
 pub(crate) enum AgentMsg {
     Event(AgentEvent),
     Ask(Approval, mpsc::Sender<bool>),
-    Done(Result<Outcome, LlmError>, ChatBox),
+    Done(Result<Outcome, LlmError>, ChatBox, Option<String>),
 }
 
 struct Pending {
@@ -78,12 +81,14 @@ pub(crate) struct AgentView {
     chat: Option<Box<dyn Conversation>>,
     usage: Usage,
     focus: Option<RecentBlock>,
+    run: Option<String>,
 }
 
 struct UiApprover {
     proxy: EventLoopProxy<AppEvent>,
     id: u64,
     cancel: Cancel,
+    trace: Rc<RefCell<Trace>>,
 }
 
 impl Approver for UiApprover {
@@ -99,17 +104,87 @@ impl Approver for UiApprover {
         {
             return false;
         }
-        loop {
+        let answer = loop {
             match receiver.recv_timeout(Duration::from_millis(100)) {
-                Ok(answer) => return answer,
+                Ok(answer) => break answer,
                 Err(mpsc::RecvTimeoutError::Timeout) if !self.cancel.cancelled() => {}
-                Err(_) => return false,
+                Err(_) => break false,
             }
-        }
+        };
+        self.trace.borrow_mut().approval(request, answer);
+        answer
     }
 }
 
 impl AgentView {
+    pub(crate) fn replay(id: &str, entries: &[runs::Entry]) -> Self {
+        let mut view = Self {
+            open: true,
+            ..Self::default()
+        };
+        view.push(
+            Kind::Note,
+            format!("run {id} · replay; Enter starts a new conversation"),
+        );
+        for entry in entries {
+            match &entry.event {
+                runs::Event::Started { .. } => {}
+                runs::Event::Message { role, text } => {
+                    let kind = match role {
+                        runs::Role::User => Kind::User,
+                        runs::Role::Assistant => Kind::Answer,
+                        runs::Role::Thinking => Kind::Thinking,
+                    };
+                    view.push(kind, text.clone());
+                }
+                runs::Event::Tool { tool, subject } => {
+                    view.event(AgentEvent::Running {
+                        tool: tool.clone(),
+                        subject: subject.clone(),
+                    });
+                }
+                runs::Event::ToolDone { tool, ok, output } => view.event(AgentEvent::Finished {
+                    tool: tool.clone(),
+                    ok: *ok,
+                    output: output.clone(),
+                }),
+                runs::Event::Approval {
+                    tool,
+                    subject,
+                    decision,
+                } => {
+                    let word = format!("{decision:?}").to_lowercase();
+                    view.push(Kind::Note, format!("  {word}: {tool} {subject}"));
+                }
+                runs::Event::Usage {
+                    input,
+                    output,
+                    cache_read,
+                    cache_write,
+                } => view.usage.add(Usage {
+                    input: *input,
+                    output: *output,
+                    cache_read: *cache_read,
+                    cache_write: *cache_write,
+                }),
+                runs::Event::Finished { outcome, reason } => {
+                    let outcome = format!("{outcome:?}").to_lowercase();
+                    let text = if reason.is_empty() {
+                        format!("finished: {outcome}")
+                    } else {
+                        format!("finished: {outcome}: {reason}")
+                    };
+                    view.push(Kind::Note, text);
+                }
+            }
+        }
+        view
+    }
+
+    pub(crate) fn busy(&self) -> bool {
+        self.running.is_some()
+    }
+
     fn push(&mut self, kind: Kind, text: impl Into<String>) {
         self.lines.push((kind, text.into()));
         self.scroll = 0;
@@ -327,6 +402,10 @@ impl App {
             self.toggle_agent();
             return;
         }
+        if action == Some(Action::Runs) {
+            self.open_runs_panel();
+            return;
+        }
         let paste = action == Some(Action::Paste)
             || matches!(key, Key::Char { base: "v" | "V", .. }
                 if self.mods.ctrl && !self.mods.shift && !self.mods.alt && !self.logo);
@@ -401,6 +480,7 @@ impl App {
         if prompt == "/new" {
             if let Some(view) = &mut self.agent {
                 view.chat = None;
+                view.run = None;
                 view.lines.clear();
                 view.usage = Usage::default();
                 view.focus = None;
@@ -421,6 +501,17 @@ impl App {
             .teams
             .as_ref()
             .and_then(|teams| teams.active_team().ok());
+        let runs_root = match (&team, &self.team_env) {
+            (Some((root, _)), _) => root.clone(),
+            (None, Some(env)) => env.home.clone(),
+            (None, None) => std::env::temp_dir().join("argus"),
+        };
+        let engine = if self.fake_llm.is_some() {
+            "fake".to_string()
+        } else {
+            let profile = &self.settings.agent.profile;
+            format!("{}:{}", profile.name, profile.model)
+        };
         let (policy, rules, team_name) = match &team {
             Some((root, team)) => match teams_infra::load_agent_rules(root) {
                 Ok(rules) => (
@@ -481,6 +572,7 @@ impl App {
             cancel: cancel.clone(),
         });
         let chat = view.chat.take();
+        let parent = chat.as_ref().and(view.run.clone());
         let system = system_prompt(team_name.as_deref(), &rules);
         thread::spawn(move || {
             let agent = Agent::new(agent_infra::tools(&root), policy, max_steps);
@@ -492,10 +584,18 @@ impl App {
                 git_status: git_status(&root),
                 blocks,
             };
+            let recorder = runs::RunStore::new(&runs_root)
+                .start(&prompt, &engine, &environment.cwd, parent.as_deref())
+                .map_err(|error| log::warn!("run trace: {error:#}"))
+                .ok();
+            let trace = Rc::new(RefCell::new(Trace::new(recorder)));
+            trace.borrow_mut().user(&prompt);
+            let run = trace.borrow().id();
             let mut approver = UiApprover {
                 proxy: proxy.clone(),
                 id,
                 cancel: cancel.clone(),
+                trace: trace.clone(),
             };
             let events = proxy.clone();
             let result = agent.run(
@@ -504,10 +604,18 @@ impl App {
                 &mut approver,
                 &cancel,
                 &mut |event| {
+                    trace.borrow_mut().event(&event);
                     let _ = events.send_event(AppEvent::Agent(id, AgentMsg::Event(event)));
                 },
             );
-            let _ = proxy.send_event(AppEvent::Agent(id, AgentMsg::Done(result, ChatBox(chat))));
+            drop(approver);
+            if let Ok(trace) = Rc::try_unwrap(trace) {
+                trace.into_inner().finish(&result);
+            }
+            let _ = proxy.send_event(AppEvent::Agent(
+                id,
+                AgentMsg::Done(result, ChatBox(chat), run),
+            ));
         });
         self.pacer.mark_dirty();
     }
@@ -597,8 +705,11 @@ impl App {
                 view.open = true;
                 view.pending = Some(Pending { approval, reply });
             }
-            AgentMsg::Done(result, ChatBox(chat)) => {
+            AgentMsg::Done(result, ChatBox(chat), run) => {
                 view.running = None;
+                if let Some(run) = &run {
+                    view.run = Some(run.clone());
+                }
                 view.pending = None;
                 match result {
                     Ok(Outcome::Done(_)) => {
@@ -609,9 +720,16 @@ impl App {
                         view.push(Kind::Note, format!("stopped: {reason}"));
                     }
                     Err(LlmError::Cancelled) => {
+                        view.run = None;
                         view.push(Kind::Note, "stopped; the conversation starts over");
                     }
-                    Err(error) => view.push(Kind::Error, error.to_string()),
+                    Err(error) => {
+                        view.run = None;
+                        view.push(Kind::Error, error.to_string());
+                    }
+                }
+                if let Some(run) = run {
+                    view.push(Kind::Note, format!("run {run}"));
                 }
             }
         }

@@ -17,10 +17,12 @@ mod panel;
 mod placement;
 mod pointer;
 mod remotes;
+mod runs_ui;
 mod script;
 mod search;
 mod shortcuts;
 mod teams;
+mod trace;
 mod view;
 mod workspace;
 
@@ -341,6 +343,10 @@ impl App {
             }
             Action::Agent => {
                 self.toggle_agent();
+                false
+            }
+            Action::Runs => {
+                self.open_runs_panel();
                 false
             }
         };

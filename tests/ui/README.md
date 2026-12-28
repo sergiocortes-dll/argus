@@ -25,7 +25,7 @@ One command per line; `#` starts a comment line.
 | `expect-opened <uri>` | A link with that URI was opened. |
 | `wait-blocks <n>` | Waits up to 15 s until the focused pane has `n` finished command blocks (needs shell integration). |
 | `type` | `{home}` in the text becomes the script's absolute home (`<out>/home`). |
-| `cli <args>` | Runs `argus <args>` (`team`, `repo`, `task`, `worktree`, `git`, `agent`) on the script's teams, kept in `<out>/home` and fresh each run. Arguments split on spaces. |
+| `cli <args>` | Runs `argus <args>` (`team`, `repo`, `task`, `worktree`, `git`, `agent`, `runs`) on the script's teams, kept in `<out>/home` and fresh each run. Arguments split on spaces. |
 | `fake-provider <name>=<path>...` | Serves a local Bitbucket-shaped API listing those repositories, cloned from the given paths. Without it, script mode points the provider APIs at an unreachable address. Script mode keeps credentials in memory, never in the OS keyring. |
 | `fake-llm <file.json>` | Replaces the agent's model with scripted replies: a JSON array of `{"text", "calls": [{"name", "input"}], "stop"}`. The tools are real, so `cd` the shell into the script home first; script mode refuses an agent working directory outside it. |
 

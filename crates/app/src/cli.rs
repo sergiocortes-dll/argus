@@ -14,7 +14,7 @@ use teams_infra::{FsTeamStore, GitCli};
 
 use crate::teams::Env;
 
-pub(crate) const COMMANDS: [&str; 6] = ["team", "repo", "task", "worktree", "git", "agent"];
+pub(crate) const COMMANDS: [&str; 7] = ["team", "repo", "task", "worktree", "git", "agent", "runs"];
 const TOKEN_VAR: &str = "ARGUS_GIT_TOKEN";
 const AGENT_KEY_VAR: &str = "ARGUS_AGENT_KEY";
 const VALUED: [&str; 9] = [
@@ -35,10 +35,20 @@ const USAGE: &str = "usage:
   argus worktree list | new <task> <repo> [--branch <branch>] | rm <task> <repo> [--force]
   argus git status | disconnect | connect <github|bitbucket> <workspace> [--user <email>] [--branch <base>]
   argus agent key <profile> | forget <profile>
+  argus runs list | show <id>
   git connect reads the token from ARGUS_GIT_TOKEN or the first line of stdin;
   agent key reads the API key from ARGUS_AGENT_KEY or the first line of stdin;
   Bitbucket API tokens need --user <Atlassian account email>.
   repo, task, worktree and git take --team <name>; the active team is the default.";
+
+fn one_line(text: &str) -> String {
+    let line = text.lines().next().unwrap_or_default();
+    if line.chars().count() > 80 {
+        format!("{}…", line.chars().take(79).collect::<String>())
+    } else {
+        line.to_string()
+    }
+}
 
 fn is_url(text: &str) -> bool {
     text.contains(['/', '\\', ':', '@']) || std::path::Path::new(text).is_dir()
@@ -303,6 +313,37 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
             let name = team()?;
             close_task(&mut store, &name, id)?;
             println!("Closed task {id}");
+        }
+        ["runs", "list"] => {
+            let name = team()?;
+            let root = store.root(&name)?.context("team has no root")?;
+            for run in runs::RunStore::new(&root).list() {
+                println!(
+                    "{}  {:<11}  {} tools ({} failed)  {}",
+                    run.id,
+                    format!("{:?}", run.outcome).to_lowercase(),
+                    run.tools,
+                    run.failed_tools,
+                    one_line(&run.instruction)
+                );
+            }
+        }
+        ["runs", "show", id] => {
+            let name = team()?;
+            let root = store.root(&name)?.context("team has no root")?;
+            let store = runs::RunStore::new(&root);
+            let summary = store.summary(id)?;
+            println!(
+                "run {}  {:?}  {}  {} in / {} out tokens",
+                summary.id,
+                summary.outcome,
+                summary.engine,
+                summary.input_tokens,
+                summary.output_tokens
+            );
+            for entry in store.events(id)? {
+                println!("{}", crate::trace::describe(&entry));
+            }
         }
         ["worktree", "list"] => {
             let name = team()?;
