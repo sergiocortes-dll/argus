@@ -116,6 +116,47 @@ impl Trace {
     }
 }
 
+pub(crate) struct ActionRun {
+    pub ok: bool,
+    pub output: String,
+    pub run: String,
+}
+
+pub(crate) fn run_action(
+    root: &std::path::Path,
+    action: &actions::Action,
+    given: &std::collections::BTreeMap<String, String>,
+    cancel: &llm::Cancel,
+) -> anyhow::Result<ActionRun> {
+    let inputs = action.resolve(given)?;
+    let instruction = std::iter::once(format!("action {}", action.name))
+        .chain(inputs.iter().map(|(k, v)| format!("{k}={v}")))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let cwd = root.to_string_lossy().replace('\\', "/");
+    let mut recorder = runs::RunStore::new(root).start(&instruction, "action", &cwd, None)?;
+    let outcome = action.run(root, &inputs, cancel)?;
+    recorder.record(Event::Action {
+        name: action.name.clone(),
+        inputs,
+        ok: outcome.ok,
+        output: outcome.output.clone(),
+        duration_ms: outcome.duration.as_millis() as u64,
+    })?;
+    let run = recorder.id().to_string();
+    let result = if outcome.ok {
+        runs::Outcome::Done
+    } else {
+        runs::Outcome::Failed
+    };
+    recorder.finish(result, "")?;
+    Ok(ActionRun {
+        ok: outcome.ok,
+        output: outcome.output,
+        run,
+    })
+}
+
 pub(crate) fn describe(entry: &runs::Entry) -> String {
     let (_, _, _, h, m, s) = runs::utc(entry.at);
     let time = format!("{h:02}:{m:02}:{s:02}");
@@ -147,6 +188,21 @@ pub(crate) fn describe(entry: &runs::Entry) -> String {
             let mark = if *ok { "ok" } else { "failed" };
             let first = output.lines().next().unwrap_or_default();
             format!("{mark} {tool}: {first}")
+        }
+        Event::Action {
+            name,
+            inputs,
+            ok,
+            output,
+            duration_ms,
+        } => {
+            let mark = if *ok { "ok" } else { "failed" };
+            let args: Vec<String> = inputs.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            let first = output.lines().next().unwrap_or_default();
+            format!(
+                "action {name} {} {mark} in {duration_ms} ms: {first}",
+                args.join(" ")
+            )
         }
         Event::Usage {
             input,

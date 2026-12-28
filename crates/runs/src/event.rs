@@ -55,6 +55,13 @@ pub enum Event {
         ok: bool,
         output: String,
     },
+    Action {
+        name: String,
+        inputs: std::collections::BTreeMap<String, String>,
+        ok: bool,
+        output: String,
+        duration_ms: u64,
+    },
     Usage {
         input: u64,
         output: u64,

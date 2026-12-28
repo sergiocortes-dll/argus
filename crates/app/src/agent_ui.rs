@@ -148,6 +148,19 @@ impl AgentView {
                     ok: *ok,
                     output: output.clone(),
                 }),
+                runs::Event::Action {
+                    name, ok, output, ..
+                } => {
+                    view.event(AgentEvent::Running {
+                        tool: format!("action {name}"),
+                        subject: String::new(),
+                    });
+                    view.event(AgentEvent::Finished {
+                        tool: name.clone(),
+                        ok: *ok,
+                        output: output.clone(),
+                    });
+                }
                 runs::Event::Approval {
                     tool,
                     subject,
@@ -501,6 +514,13 @@ impl App {
             .teams
             .as_ref()
             .and_then(|teams| teams.active_team().ok());
+        let action_tool = team.as_ref().and_then(|(root, _)| {
+            let (found, errors) = actions::discover(root);
+            for error in errors {
+                log::warn!("action: {error}");
+            }
+            actions::ActionTool::new(root.clone(), found)
+        });
         let runs_root = match (&team, &self.team_env) {
             (Some((root, _)), _) => root.clone(),
             (None, Some(env)) => env.home.clone(),
@@ -519,6 +539,7 @@ impl App {
                         read_only: rules.read_only,
                         deny: rules.deny,
                         allow_commands: rules.allow_commands,
+                        allow_actions: rules.allow_actions,
                     },
                     teams_infra::load_rule_files(root)
                         .into_iter()
@@ -575,7 +596,11 @@ impl App {
         let parent = chat.as_ref().and(view.run.clone());
         let system = system_prompt(team_name.as_deref(), &rules);
         thread::spawn(move || {
-            let agent = Agent::new(agent_infra::tools(&root), policy, max_steps);
+            let mut tools = agent_infra::tools(&root);
+            if let Some(tool) = action_tool {
+                tools.push(std::sync::Arc::new(tool));
+            }
+            let agent = Agent::new(tools, policy, max_steps);
             let mut chat = chat.unwrap_or_else(|| provider.start(&system, &agent.specs()));
             let environment = Environment {
                 os: std::env::consts::OS.to_string(),

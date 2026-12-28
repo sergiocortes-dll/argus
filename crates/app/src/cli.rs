@@ -14,7 +14,9 @@ use teams_infra::{FsTeamStore, GitCli};
 
 use crate::teams::Env;
 
-pub(crate) const COMMANDS: [&str; 7] = ["team", "repo", "task", "worktree", "git", "agent", "runs"];
+pub(crate) const COMMANDS: [&str; 8] = [
+    "team", "repo", "task", "worktree", "git", "agent", "runs", "action",
+];
 const TOKEN_VAR: &str = "ARGUS_GIT_TOKEN";
 const AGENT_KEY_VAR: &str = "ARGUS_AGENT_KEY";
 const VALUED: [&str; 9] = [
@@ -36,6 +38,7 @@ const USAGE: &str = "usage:
   argus git status | disconnect | connect <github|bitbucket> <workspace> [--user <email>] [--branch <base>]
   argus agent key <profile> | forget <profile>
   argus runs list | show <id>
+  argus action list | run <name> [input=value...]
   git connect reads the token from ARGUS_GIT_TOKEN or the first line of stdin;
   agent key reads the API key from ARGUS_AGENT_KEY or the first line of stdin;
   Bitbucket API tokens need --user <Atlassian account email>.
@@ -313,6 +316,52 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
             let name = team()?;
             close_task(&mut store, &name, id)?;
             println!("Closed task {id}");
+        }
+        ["action", "list"] => {
+            let name = team()?;
+            let root = store.root(&name)?.context("team has no root")?;
+            let (found, errors) = actions::discover(&root);
+            if found.is_empty() && errors.is_empty() {
+                println!(
+                    "No actions yet: add <name>.toml and its script to {}",
+                    actions::actions_dir(&root).display()
+                );
+            }
+            for action in found {
+                let inputs: Vec<String> = action
+                    .inputs
+                    .iter()
+                    .map(|i| {
+                        if i.required {
+                            i.name.clone()
+                        } else {
+                            format!("[{}]", i.name)
+                        }
+                    })
+                    .collect();
+                println!(
+                    "{}  {}  {}",
+                    action.name,
+                    inputs.join(" "),
+                    action.description
+                );
+            }
+            for error in errors {
+                eprintln!("invalid: {error}");
+            }
+        }
+        ["action", "run", action, ..] => {
+            let name = team()?;
+            let root = store.root(&name)?.context("team has no root")?;
+            let action = actions::find(&root, action)?;
+            let given = actions::parse_inputs(&p.words[3..])?;
+            let outcome =
+                crate::trace::run_action(&root, &action, &given, &llm::Cancel::default())?;
+            println!("{}", outcome.output);
+            println!("run {}", outcome.run);
+            if !outcome.ok {
+                bail!("action {} failed", action.name);
+            }
         }
         ["runs", "list"] => {
             let name = team()?;

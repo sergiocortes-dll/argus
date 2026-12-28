@@ -13,7 +13,7 @@ const FOLDERS: [&str; 7] = [
     "tasks",
     "secrets",
     "specials",
-    "conversations",
+    "actions",
 ];
 const ENTRY: &str = "ARGUS.md";
 

@@ -35,6 +35,7 @@ llm-infra.workspace = true
 agent.workspace = true
 agent-infra.workspace = true
 runs.workspace = true
+actions.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

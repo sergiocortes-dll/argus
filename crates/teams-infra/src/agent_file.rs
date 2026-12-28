@@ -14,6 +14,7 @@ pub struct AgentRules {
     pub read_only: bool,
     pub deny: Vec<String>,
     pub allow_commands: Vec<String>,
+    pub allow_actions: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -104,6 +105,7 @@ mod tests {
                 read_only: true,
                 deny: vec!["rm -rf".into()],
                 allow_commands: vec!["cargo test".into()],
+                allow_actions: Vec::new(),
             }
         );
         fs::write(dir.join("team.toml"), "[agent]\nreadonly = true\n").unwrap();

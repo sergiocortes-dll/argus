@@ -144,6 +144,23 @@ impl Recorder {
                     output: clip(&output).to_string(),
                 }
             }
+            Event::Action {
+                name,
+                inputs,
+                ok,
+                output,
+                duration_ms,
+            } => {
+                self.summary.tools += 1;
+                self.summary.failed_tools += u64::from(!ok);
+                Event::Action {
+                    name,
+                    inputs,
+                    ok,
+                    output: clip(&output).to_string(),
+                    duration_ms,
+                }
+            }
             Event::Message { role, text } => Event::Message {
                 role,
                 text: clip(&text).to_string(),

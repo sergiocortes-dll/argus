@@ -53,3 +53,18 @@ expect replay; Enter starts a new conversation
 expect allowed: write_file note.txt
 expect ✓ write_file: wrote note.txt
 shot replay
+key escape
+type Set-Content actions/hello.ps1 'Write-Output "hello $env:ARGUS_INPUT_WHO"'
+key enter
+wait-blocks 4
+type Set-Content actions/hello.toml "description = 'Say hello'`nrun = 'hello.ps1'`n[[inputs]]`nname = 'who'"
+key enter
+wait-blocks 5
+key ctrl+space
+type check the team
+key enter
+wait-for Allow run_action hello who=team ? y / n
+key y
+wait-for The check passed.
+expect ✓ run_action: exit code 0
+shot action

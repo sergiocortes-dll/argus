@@ -76,8 +76,12 @@ fn run(
     cancel: &Cancel,
 ) -> Result<String, String> {
     let mut cmd = shell(command);
-    cmd.current_dir(dir)
-        .stdin(Stdio::null())
+    cmd.current_dir(dir);
+    run_process(cmd, timeout, cancel)
+}
+
+pub fn run_process(mut cmd: Command, timeout: Duration, cancel: &Cancel) -> Result<String, String> {
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(windows)]
