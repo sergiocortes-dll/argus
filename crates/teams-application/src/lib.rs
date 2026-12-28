@@ -1,3 +1,4 @@
+mod delivery;
 #[cfg(test)]
 mod fake;
 mod providers;
@@ -9,6 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use teams_domain::{Branch, Team, TeamName};
 
+pub use delivery::{Deliver, Delivered, Issue, PullRequest, deliver, fetch_issue};
 pub use providers::{
     ConnectGit, Credential, Credentials, Hosts, Remote, RemoteRepo, RepoHost,
     add_remote_repository, connect_git, credential_key, disconnect_git, find_remote, host_for,
@@ -38,4 +40,8 @@ pub trait Git {
     fn add_worktree(&self, base: &Path, dest: &Path, branch: &Branch, start: &str) -> Result<()>;
     fn remove_worktree(&self, base: &Path, dest: &Path, force: bool) -> Result<()>;
     fn protect(&self, dir: &Path) -> Result<()>;
+    fn has_changes(&self, dir: &Path) -> Result<bool>;
+    fn commit_all(&self, dir: &Path, title: &str, body: &str) -> Result<()>;
+    fn commits_ahead(&self, dir: &Path, base: &Branch) -> Result<u32>;
+    fn push(&self, dir: &Path, branch: &Branch) -> Result<()>;
 }

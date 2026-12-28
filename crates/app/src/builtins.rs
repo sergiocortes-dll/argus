@@ -88,6 +88,22 @@ const SPECS: &[Spec] = &[
         args: &["worktree", "rm", "{task}", "{repo}"],
     },
     Spec {
+        name: "deliver",
+        description: "Commit a task worktree's changes, push its branch and open a pull request to its base branch. Never forces; refuses the base branch and folders that are not task worktrees.",
+        inputs: &[
+            ("dir", "The task worktree", true),
+            ("title", "Commit and pull request title", true),
+            ("body", "Commit and pull request description", false),
+        ],
+        args: &[
+            "git",
+            "deliver",
+            "{dir}",
+            "--title?{title}",
+            "--body?{body}",
+        ],
+    },
+    Spec {
         name: "git.status",
         description: "Show the team's git provider connection.",
         inputs: &[],

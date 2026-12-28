@@ -19,8 +19,10 @@ pub(crate) const COMMANDS: [&str; 9] = [
 ];
 const TOKEN_VAR: &str = "ARGUS_GIT_TOKEN";
 const AGENT_KEY_VAR: &str = "ARGUS_AGENT_KEY";
-const VALUED: [&str; 10] = [
+const VALUED: [&str; 12] = [
     "--user",
+    "--body",
+    "--issue",
     "--cwd",
     "--root",
     "--template",
@@ -37,10 +39,11 @@ const USAGE: &str = "usage:
   argus task list | new <id> <title...> --type <type> [--sprint <sprint>] | close <id>
   argus worktree list | new <task> <repo> [--branch <branch>] [--reuse] | rm <task> <repo> [--force]
   argus git status | disconnect | connect <github|bitbucket> <workspace> [--user <email>] [--branch <base>]
+  argus git issue <repo> <number> | deliver <worktree> --title <title> [--body <text>]
   argus agent key <profile> | forget <profile> | run <instruction...> [--cwd <dir>]
   argus runs list | show <id>
   argus action list | run <name> [input=value...]
-  argus pipeline list | init <generic|tekus> | start <name> [input=value...] -- <instruction...>
+  argus pipeline list | init <generic|tekus> | start <name> [input=value...] [--issue <repo>#<n>] -- [instruction...]
   argus pipeline status [<run>] | approve <run> | reject <run> [feedback...]
   git connect reads the token from ARGUS_GIT_TOKEN or the first line of stdin;
   agent key reads the API key from ARGUS_AGENT_KEY or the first line of stdin;
@@ -72,6 +75,23 @@ fn pipeline_args(words: &[&str]) -> Result<(BTreeMap<String, String>, String)> {
         )),
         None => Ok((BTreeMap::new(), words.join(" "))),
     }
+}
+
+fn commit_message(title: &str, body: &str) -> (String, String) {
+    let title = title.trim();
+    let first = title.lines().next().unwrap_or_default().trim();
+    let short: String = first.chars().take(72).collect();
+    if short == title {
+        return (short, body.trim().to_string());
+    }
+    let short = format!("{}…", short.chars().take(71).collect::<String>());
+    let body = [title, body.trim()]
+        .iter()
+        .filter(|t| !t.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    (short, body)
 }
 
 fn emit_output(key: &str, value: &str) -> Result<()> {
@@ -370,16 +390,43 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                 println!("wrote {path}");
             }
         }
-        ["pipeline", "start", pipeline, ..] if p.words.len() > 3 => {
+        ["pipeline", "start", pipeline, ..] => {
             let name = team()?;
             let root = store.root(&name)?.context("team has no root")?;
             let definition = pipelines::find(&root, pipeline)?;
-            let (given, instruction) = pipeline_args(&p.words[3..])?;
+            let (given, mut instruction) = pipeline_args(&p.words[3..])?;
+            let mut extra = BTreeMap::new();
+            if let Some(reference) = p.flags.get("--issue") {
+                let (repo, id) = reference
+                    .split_once('#')
+                    .context("--issue takes <repo>#<number>")?;
+                let issue = teams_application::fetch_issue(
+                    &store,
+                    &env.secrets,
+                    &env.hosts,
+                    &name,
+                    repo,
+                    id,
+                )?;
+                let text = format!("{}\n\n{}", issue.title, issue.body.trim());
+                instruction = if instruction.trim().is_empty() {
+                    text
+                } else {
+                    format!("{instruction}\n\nIssue #{}: {text}", issue.id)
+                };
+                extra.insert("issue".to_string(), issue.id);
+                extra.insert("issue_title".to_string(), issue.title);
+                extra.insert("issue_url".to_string(), issue.url);
+            }
             if instruction.trim().is_empty() {
-                bail!("give an instruction after the inputs: k=v ... -- <instruction>");
+                bail!(
+                    "give an instruction after the inputs (k=v ... -- <instruction>) or --issue <repo>#<n>"
+                );
             }
             let runs = pipelines::RunStore::new(&root);
             let mut state = pipelines::start(&runs, &definition, &root, &instruction, &given)?;
+            state.vars.extend(extra);
+            runs.save(&state)?;
             println!("pipeline run {}", state.id);
             let settings = load_settings()?;
             let team_name = name.to_string();
@@ -465,6 +512,49 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
             env.secrets
                 .delete(&crate::agent_ui::agent_key_name(profile))?;
             println!("Removed the API key for agent profile {profile}");
+        }
+        ["git", "issue", repo, id] => {
+            let name = team()?;
+            let issue =
+                teams_application::fetch_issue(&store, &env.secrets, &env.hosts, &name, repo, id)?;
+            println!(
+                "#{} {}\n{}\n\n{}",
+                issue.id, issue.title, issue.url, issue.body
+            );
+        }
+        ["git", "deliver", dir] => {
+            let name = team()?;
+            let dir = plain(
+                PathBuf::from(dir)
+                    .canonicalize()
+                    .with_context(|| format!("{dir} is not a folder"))?,
+            );
+            let (title, body) = commit_message(
+                p.flags.get("--title").copied().unwrap_or_default(),
+                p.flags.get("--body").copied().unwrap_or_default(),
+            );
+            let delivered = teams_application::deliver(
+                &store,
+                &git,
+                &env.secrets,
+                &env.hosts,
+                teams_application::Deliver {
+                    team: &name,
+                    dir: &dir,
+                    title: &title,
+                    body: &body,
+                },
+            )?;
+            emit_output("pr_url", &delivered.url)?;
+            let committed = if delivered.committed {
+                "committed, "
+            } else {
+                ""
+            };
+            println!(
+                "{committed}pushed {} and opened {}",
+                delivered.branch, delivered.url
+            );
         }
         ["git", "disconnect"] => {
             let name = team()?;
@@ -692,6 +782,19 @@ mod tests {
         let (given, instruction) = pipeline_args(&parsed.words[3..]).unwrap();
         assert_eq!(given["a"], "1");
         assert_eq!(instruction, "use --force x");
+    }
+
+    #[test]
+    fn long_titles_move_into_the_body() {
+        assert_eq!(
+            commit_message(" Fix login ", " done "),
+            ("Fix login".into(), "done".into())
+        );
+        let long = format!("TSK-1: {}\nsecond line", "x".repeat(80));
+        let (title, body) = commit_message(&long, "summary");
+        assert_eq!(title.chars().count(), 72);
+        assert!(title.ends_with('…'));
+        assert!(body.starts_with("TSK-1: xxx") && body.ends_with("second line\n\nsummary"));
     }
 
     #[test]

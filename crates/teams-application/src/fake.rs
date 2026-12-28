@@ -117,6 +117,36 @@ impl Git for FakeGit {
         self.note(format!("protect {}", dir.display()));
         Ok(())
     }
+
+    fn has_changes(&self, dir: &Path) -> Result<bool> {
+        Ok(self
+            .repos
+            .borrow()
+            .get(dir)
+            .is_some_and(|state| state.contains("dirty")))
+    }
+
+    fn commit_all(&self, dir: &Path, title: &str, _body: &str) -> Result<()> {
+        self.note(format!("commit {} {title}", dir.display()));
+        self.repos
+            .borrow_mut()
+            .insert(dir.to_owned(), "ahead".into());
+        Ok(())
+    }
+
+    fn commits_ahead(&self, dir: &Path, _base: &Branch) -> Result<u32> {
+        Ok(u32::from(
+            self.repos
+                .borrow()
+                .get(dir)
+                .is_some_and(|s| s.contains("ahead")),
+        ))
+    }
+
+    fn push(&self, dir: &Path, branch: &Branch) -> Result<()> {
+        self.note(format!("push {} {branch}", dir.display()));
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -172,6 +202,24 @@ impl RepoHost for FakeHost {
     fn list_repositories(&self) -> Result<Vec<RemoteRepo>> {
         self.verify()?;
         Ok(self.repos.clone())
+    }
+
+    fn issue(&self, repo: &str, id: &str) -> Result<crate::Issue> {
+        self.verify()?;
+        Ok(crate::Issue {
+            id: id.to_owned(),
+            title: format!("issue {id} of {repo}"),
+            body: "steps".into(),
+            url: format!("https://host/{repo}/issues/{id}"),
+        })
+    }
+
+    fn open_pull_request(&self, pr: &crate::PullRequest) -> Result<String> {
+        self.verify()?;
+        Ok(format!(
+            "https://host/{}/pull/{}->{}",
+            pr.repo, pr.source, pr.target
+        ))
     }
 }
 

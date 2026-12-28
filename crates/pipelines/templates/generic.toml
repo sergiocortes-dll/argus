@@ -55,5 +55,5 @@ back = "implement"
 [[stages]]
 name = "deliver"
 action = "deliver"
-inputs = { workdir = "{workdir}" }
+inputs = { dir = "{workdir}", title = "{instruction}", body = "{implement.output}" }
 optional = true

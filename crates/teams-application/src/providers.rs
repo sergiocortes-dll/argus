@@ -40,6 +40,8 @@ pub struct Remote {
 pub trait RepoHost {
     fn verify(&self) -> Result<()>;
     fn list_repositories(&self) -> Result<Vec<RemoteRepo>>;
+    fn issue(&self, repo: &str, id: &str) -> Result<crate::Issue>;
+    fn open_pull_request(&self, pr: &crate::PullRequest) -> Result<String>;
 }
 
 pub trait Hosts {

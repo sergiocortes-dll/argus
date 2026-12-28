@@ -130,6 +130,50 @@ impl Git for GitCli {
         self.run(Some(base), ["worktree", "prune"]).map(drop)
     }
 
+    fn has_changes(&self, dir: &Path) -> Result<bool> {
+        Ok(!self
+            .run(Some(dir), ["status", "--porcelain"])?
+            .trim()
+            .is_empty())
+    }
+
+    fn commit_all(&self, dir: &Path, title: &str, body: &str) -> Result<()> {
+        self.run(Some(dir), ["add", "--all"])?;
+        let mut args = vec!["commit", "--quiet", "-m", title];
+        if !body.is_empty() {
+            args.extend(["-m", body]);
+        }
+        self.run(Some(dir), args).map(drop)
+    }
+
+    fn commits_ahead(&self, dir: &Path, base: &Branch) -> Result<u32> {
+        let remote = format!("origin/{base}");
+        let range = if self.has_ref(dir, &format!("refs/remotes/{remote}")) {
+            format!("{remote}..HEAD")
+        } else {
+            format!("{base}..HEAD")
+        };
+        let count = self.run(Some(dir), ["rev-list", "--count", range.as_str()])?;
+        count
+            .trim()
+            .parse()
+            .context("unexpected git rev-list output")
+    }
+
+    fn push(&self, dir: &Path, branch: &Branch) -> Result<()> {
+        self.run(
+            Some(dir),
+            [
+                "push",
+                "--quiet",
+                "--set-upstream",
+                "origin",
+                branch.as_str(),
+            ],
+        )
+        .map(drop)
+    }
+
     fn protect(&self, dir: &Path) -> Result<()> {
         for entry in std::fs::read_dir(dir).with_context(|| format!("read {}", dir.display()))? {
             let entry = entry?;
@@ -241,6 +285,25 @@ mod tests {
         assert_eq!(git.current_branch(&fresh).unwrap().as_str(), "feature/new");
         let upstream = git.run(Some(&fresh), ["rev-parse", "--abbrev-ref", "@{upstream}"]);
         assert!(upstream.is_err(), "a new branch must not track develop");
+
+        let develop = Branch::new("develop").unwrap();
+        assert!(!git.has_changes(&fresh).unwrap());
+        assert_eq!(git.commits_ahead(&fresh, &develop).unwrap(), 0);
+        git.run(Some(&fresh), ["config", "user.name", "argus"])
+            .unwrap();
+        git.run(Some(&fresh), ["config", "user.email", "argus@example.com"])
+            .unwrap();
+        std::fs::write(fresh.join("login.rs"), "fn login() {}\n").unwrap();
+        assert!(git.has_changes(&fresh).unwrap());
+        git.commit_all(&fresh, "TSK-1: login", "body").unwrap();
+        assert!(!git.has_changes(&fresh).unwrap());
+        assert_eq!(git.commits_ahead(&fresh, &develop).unwrap(), 1);
+        git.push(&fresh, &Branch::new("feature/new").unwrap())
+            .unwrap();
+        let pushed = git
+            .run(Some(&url), ["log", "-1", "--format=%s", "feature/new"])
+            .unwrap();
+        assert_eq!(pushed, "TSK-1: login");
 
         let existing = sandbox.0.join("worktrees").join("existing");
         git.add_worktree(

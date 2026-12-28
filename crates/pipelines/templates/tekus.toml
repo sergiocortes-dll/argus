@@ -66,5 +66,5 @@ back = "implement"
 [[stages]]
 name = "deliver"
 action = "deliver"
-inputs = { task = "{task}", repo = "{repo}", worktree = "{worktree}" }
+inputs = { dir = "{worktree}", title = "{task}: {instruction}", body = "{implement.output}" }
 optional = true

@@ -36,28 +36,59 @@ impl Http {
     }
 
     pub fn get(&self, url: &str, auth: &Auth<'_>, headers: &[(&str, &str)]) -> Result<Response> {
-        let authorization = match auth {
-            Auth::Basic(user, token) => format!("Basic {}", base64(&format!("{user}:{token}"))),
-            Auth::Bearer(token) => format!("Bearer {token}"),
-        };
-        let mut request = self.agent.get(url).header("Authorization", &authorization);
+        let mut request = self
+            .agent
+            .get(url)
+            .header("Authorization", &authorization(auth));
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
-        let mut response = request
+        let response = request
             .call()
             .with_context(|| format!("cannot reach {}", origin(url)))?;
-        let link = response
-            .headers()
-            .get("link")
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
-        Ok(Response {
-            status: response.status().as_u16(),
-            body: response.body_mut().read_to_string()?,
-            link,
-        })
+        read(response)
     }
+
+    pub fn post_json(
+        &self,
+        url: &str,
+        auth: &Auth<'_>,
+        headers: &[(&str, &str)],
+        body: &serde_json::Value,
+    ) -> Result<Response> {
+        let mut request = self
+            .agent
+            .post(url)
+            .header("Authorization", &authorization(auth))
+            .header("Content-Type", "application/json");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response = request
+            .send(body.to_string())
+            .with_context(|| format!("cannot reach {}", origin(url)))?;
+        read(response)
+    }
+}
+
+fn authorization(auth: &Auth<'_>) -> String {
+    match auth {
+        Auth::Basic(user, token) => format!("Basic {}", base64(&format!("{user}:{token}"))),
+        Auth::Bearer(token) => format!("Bearer {token}"),
+    }
+}
+
+fn read(mut response: ureq::http::Response<ureq::Body>) -> Result<Response> {
+    let link = response
+        .headers()
+        .get("link")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    Ok(Response {
+        status: response.status().as_u16(),
+        body: response.body_mut().read_to_string()?,
+        link,
+    })
 }
 
 pub(crate) fn origin(url: &str) -> &str {
@@ -144,6 +175,7 @@ pub(crate) mod server {
     pub struct Request {
         pub line: String,
         pub authorization: String,
+        pub body: String,
     }
 
     pub fn serve(replies: impl FnOnce(&str) -> Vec<Reply>) -> (String, Receiver<Request>) {
@@ -158,7 +190,9 @@ pub(crate) mod server {
                 let mut request = Request {
                     line: String::new(),
                     authorization: String::new(),
+                    body: String::new(),
                 };
+                let mut length = 0;
                 reader.read_line(&mut request.line).unwrap();
                 request.line = request.line.trim().to_owned();
                 loop {
@@ -167,12 +201,17 @@ pub(crate) mod server {
                     if header.trim().is_empty() {
                         break;
                     }
-                    if let Some((name, value)) = header.split_once(':')
-                        && name.eq_ignore_ascii_case("authorization")
-                    {
-                        request.authorization = value.trim().to_owned();
+                    if let Some((name, value)) = header.split_once(':') {
+                        if name.eq_ignore_ascii_case("authorization") {
+                            request.authorization = value.trim().to_owned();
+                        } else if name.eq_ignore_ascii_case("content-length") {
+                            length = value.trim().parse().unwrap_or(0);
+                        }
                     }
                 }
+                let mut body = vec![0; length];
+                std::io::Read::read_exact(&mut reader, &mut body).unwrap();
+                request.body = String::from_utf8_lossy(&body).into_owned();
                 let mut head = format!(
                     "HTTP/1.1 {} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
                     reply.status,

@@ -100,10 +100,18 @@ pub fn parse(name: &str, text: &str) -> Result<Pipeline> {
     if file.stages.is_empty() {
         bail!("{name}: a pipeline needs at least one stage");
     }
-    let mut known: BTreeSet<String> = ["instruction", "team_root", "pipeline", "feedback"]
-        .into_iter()
-        .map(str::to_string)
-        .collect();
+    let mut known: BTreeSet<String> = [
+        "instruction",
+        "team_root",
+        "pipeline",
+        "feedback",
+        "issue",
+        "issue_title",
+        "issue_url",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
     for input in &file.inputs {
         if !known.insert(input.name.clone()) {
             bail!("{name}: input {} is declared twice or reserved", input.name);

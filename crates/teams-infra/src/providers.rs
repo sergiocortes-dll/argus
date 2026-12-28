@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
-use teams_application::{Credential, Hosts, RemoteRepo, RepoHost};
+use serde_json::{Value, json};
+use teams_application::{Credential, Hosts, Issue, PullRequest, RemoteRepo, RepoHost};
 use teams_domain::GitProvider;
 
 use crate::http::{Auth, Http, Response, check_workspace, same_origin, strip_userinfo};
@@ -129,6 +130,54 @@ impl RepoHost for Bitbucket {
         self.get(&self.first_page(1)).map(drop)
     }
 
+    fn issue(&self, repo: &str, id: &str) -> Result<Issue> {
+        let url = format!(
+            "{}/repositories/{}/{}/issues/{id}",
+            self.api,
+            self.workspace,
+            slug(repo)?
+        );
+        let response = self.get(&url)?;
+        let issue: Value =
+            serde_json::from_str(&response.body).context("unexpected Bitbucket answer")?;
+        Ok(Issue {
+            id: id.to_owned(),
+            title: text(&issue["title"]),
+            body: text(&issue["content"]["raw"]),
+            url: text(&issue["links"]["html"]["href"]),
+        })
+    }
+
+    fn open_pull_request(&self, pr: &PullRequest) -> Result<String> {
+        let url = format!(
+            "{}/repositories/{}/{}/pullrequests",
+            self.api,
+            self.workspace,
+            slug(&pr.repo)?
+        );
+        let body = json!({
+            "title": pr.title,
+            "description": pr.body,
+            "source": {"branch": {"name": pr.source}},
+            "destination": {"branch": {"name": pr.target}},
+        });
+        let response =
+            self.http
+                .post_json(&url, &Auth::Basic(&self.user, &self.token), &[], &body)?;
+        let answer: Value = serde_json::from_str(&response.body).unwrap_or(Value::Null);
+        match response.status {
+            200..=299 => Ok(text(&answer["links"]["html"]["href"])),
+            401 => bail!("Bitbucket rejected the email or API token (401)"),
+            403 => bail!(
+                "the API token cannot open pull requests (403); it needs the write:pullrequest:bitbucket scope"
+            ),
+            status => bail!(
+                "Bitbucket refused the pull request ({status}): {}",
+                text(&answer["error"]["message"])
+            ),
+        }
+    }
+
     fn list_repositories(&self) -> Result<Vec<RemoteRepo>> {
         let mut repos = Vec::new();
         let mut url = Some(self.first_page(100));
@@ -202,6 +251,22 @@ impl GitHub {
     }
 }
 
+fn slug(repo: &str) -> Result<&str> {
+    let valid = !repo.is_empty()
+        && repo.chars().any(|c| c != '.')
+        && repo
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    if !valid {
+        bail!("{repo:?} is not a valid repository name");
+    }
+    Ok(repo)
+}
+
+fn text(value: &Value) -> String {
+    value.as_str().unwrap_or_default().to_owned()
+}
+
 fn next_link(header: Option<&str>) -> Option<String> {
     header?.split(',').find_map(|part| {
         let (url, params) = part.split_once(';')?;
@@ -220,6 +285,53 @@ fn next_link(header: Option<&str>) -> Option<String> {
 impl RepoHost for GitHub {
     fn verify(&self) -> Result<()> {
         self.get(&format!("{}/user", self.api)).map(drop)
+    }
+
+    fn issue(&self, repo: &str, id: &str) -> Result<Issue> {
+        let url = format!(
+            "{}/repos/{}/{}/issues/{id}",
+            self.api,
+            self.workspace,
+            slug(repo)?
+        );
+        let response = self.get(&url)?;
+        let issue: Value =
+            serde_json::from_str(&response.body).context("unexpected GitHub answer")?;
+        Ok(Issue {
+            id: id.to_owned(),
+            title: text(&issue["title"]),
+            body: text(&issue["body"]),
+            url: text(&issue["html_url"]),
+        })
+    }
+
+    fn open_pull_request(&self, pr: &PullRequest) -> Result<String> {
+        let url = format!(
+            "{}/repos/{}/{}/pulls",
+            self.api,
+            self.workspace,
+            slug(&pr.repo)?
+        );
+        let body =
+            json!({"title": pr.title, "body": pr.body, "head": pr.source, "base": pr.target});
+        let response =
+            self.http
+                .post_json(&url, &Auth::Bearer(&self.token), &GITHUB_HEADERS, &body)?;
+        let answer: Value = serde_json::from_str(&response.body).unwrap_or(Value::Null);
+        match response.status {
+            200..=299 => Ok(text(&answer["html_url"])),
+            401 => bail!("GitHub rejected the token (401)"),
+            403 | 404 => bail!(
+                "GitHub refused to open the pull request ({}); the token needs write access to pull requests",
+                response.status
+            ),
+            status => {
+                let detail = answer["errors"][0]["message"]
+                    .as_str()
+                    .unwrap_or_else(|| answer["message"].as_str().unwrap_or(""));
+                bail!("GitHub refused the pull request ({status}): {detail}")
+            }
+        }
     }
 
     fn list_repositories(&self) -> Result<Vec<RemoteRepo>> {
@@ -377,6 +489,78 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("rejected the token")
+        );
+    }
+
+    #[test]
+    fn github_opens_pull_requests_and_reads_issues() {
+        let (base, requests) = serve(|_| {
+            vec![
+                Reply { status: 201, headers: Vec::new(), body: r#"{"html_url":"https://github.com/acme/api/pull/3"}"#.into() },
+                Reply { status: 422, headers: Vec::new(), body: r#"{"message":"Validation Failed","errors":[{"message":"A pull request already exists"}]}"#.into() },
+                ok(r#"{"title":"Login fails","body":"Steps","html_url":"https://github.com/acme/api/issues/7"}"#),
+            ]
+        });
+        let host = github(&base);
+        let pr = PullRequest {
+            repo: "api".into(),
+            title: "TSK-1".into(),
+            body: "b".into(),
+            source: "feature/x".into(),
+            target: "main".into(),
+        };
+        assert_eq!(
+            host.open_pull_request(&pr).unwrap(),
+            "https://github.com/acme/api/pull/3"
+        );
+        let sent = requests.recv().unwrap();
+        assert_eq!(sent.line, "POST /repos/acme/api/pulls HTTP/1.1");
+        let body: Value = serde_json::from_str(&sent.body).unwrap();
+        assert_eq!(
+            body,
+            json!({"title": "TSK-1", "body": "b", "head": "feature/x", "base": "main"})
+        );
+        assert!(
+            format!("{:#}", host.open_pull_request(&pr).unwrap_err()).contains("already exists")
+        );
+        let issue = host.issue("api", "7").unwrap();
+        assert_eq!(
+            (issue.title.as_str(), issue.body.as_str()),
+            ("Login fails", "Steps")
+        );
+        assert!(host.issue("../x", "7").is_err());
+    }
+
+    #[test]
+    fn bitbucket_opens_pull_requests_with_branch_objects() {
+        let (base, requests) = serve(|_| {
+            vec![
+                Reply { status: 201, headers: Vec::new(), body: r#"{"links":{"html":{"href":"https://bitbucket.org/tekusco/ark_db/pull-requests/9"}}}"#.into() },
+                status(403),
+            ]
+        });
+        let host = bitbucket(&base);
+        let pr = PullRequest {
+            repo: "ark_db".into(),
+            title: "TSK-2".into(),
+            body: String::new(),
+            source: "feature/TSK-2".into(),
+            target: "develop".into(),
+        };
+        assert_eq!(
+            host.open_pull_request(&pr).unwrap(),
+            "https://bitbucket.org/tekusco/ark_db/pull-requests/9"
+        );
+        let sent = requests.recv().unwrap();
+        assert_eq!(
+            sent.line,
+            "POST /repositories/tekusco/ark_db/pullrequests HTTP/1.1"
+        );
+        assert!(sent.authorization.starts_with("Basic "));
+        let body: Value = serde_json::from_str(&sent.body).unwrap();
+        assert_eq!(body["destination"]["branch"]["name"], "develop");
+        assert!(
+            format!("{:#}", host.open_pull_request(&pr).unwrap_err()).contains("write:pullrequest")
         );
     }
 
