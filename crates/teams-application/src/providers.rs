@@ -44,6 +44,7 @@ pub trait RepoHost {
     fn open_pull_request(&self, pr: &crate::PullRequest) -> Result<String>;
     fn find_pull_request(&self, repo: &str, source: &str) -> Result<Option<String>>;
     fn review_comments(&self, repo: &str, number: &str) -> Result<Vec<crate::ReviewComment>>;
+    fn reply(&self, repo: &str, number: &str, to: &crate::ReviewComment, body: &str) -> Result<()>;
 }
 
 pub trait Hosts {

@@ -501,7 +501,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                 root: &root,
                 interactive: std::io::IsTerminal::is_terminal(&std::io::stdin()),
             };
-            pipelines::advance(&runs, &definition, &mut state, &mut exec)?;
+            crate::pipeline::drive(&runs, &definition, &mut state, &mut exec)?;
             crate::pipeline::report(&definition, &state)?;
         }
         ["pipeline", verb @ ("approve" | "reject"), id, ..] => {
@@ -526,7 +526,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                 root: &root,
                 interactive: std::io::IsTerminal::is_terminal(&std::io::stdin()),
             };
-            pipelines::advance(&runs, &definition, &mut state, &mut exec)?;
+            crate::pipeline::drive(&runs, &definition, &mut state, &mut exec)?;
             crate::pipeline::report(&definition, &state)?;
         }
         ["pipeline", "review", id] => {
@@ -552,7 +552,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                 root: &root,
                 interactive: std::io::IsTerminal::is_terminal(&std::io::stdin()),
             };
-            pipelines::advance(&runs, &definition, &mut state, &mut exec)?;
+            crate::pipeline::drive(&runs, &definition, &mut state, &mut exec)?;
             crate::pipeline::report(&definition, &state)?;
         }
         ["pipeline", "status"] => {
@@ -899,8 +899,40 @@ mod tests {
     }
 
     #[test]
+    fn answered_reviews_are_remembered() {
+        let env = crate::teams::Env::isolated(std::env::temp_dir().join("argus-unused"));
+        let team = teams_domain::TeamName::new("acme").unwrap();
+        let pipeline = pipelines::Pipeline {
+            name: "generic".into(),
+            description: String::new(),
+            inputs: Vec::new(),
+            stages: Vec::new(),
+            reply_on_review: false,
+        };
+        let mut state = pipelines::State {
+            id: "p1".into(),
+            pipeline: "generic".into(),
+            instruction: "x".into(),
+            vars: [
+                ("review_pending".to_string(), "inline-2 issue-3".to_string()),
+                ("review_handled".to_string(), "inline-1".to_string()),
+            ]
+            .into(),
+            next: 5,
+            status: pipelines::Status::Done,
+            reason: None,
+            history: Vec::new(),
+        };
+        let replied = crate::pipeline::answer_review(&env, &team, &pipeline, &mut state).unwrap();
+        assert_eq!(replied, 0);
+        assert!(!state.vars.contains_key("review_pending"));
+        assert_eq!(state.vars["review_handled"], "inline-1 inline-2 issue-3");
+    }
+
+    #[test]
     fn review_comments_become_feedback_lines() {
         let comment = |path: Option<&str>, line, body: &str| teams_application::ReviewComment {
+            id: "inline-1".into(),
             author: "ana".into(),
             path: path.map(str::to_string),
             line,

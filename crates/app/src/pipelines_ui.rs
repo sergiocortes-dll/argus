@@ -280,7 +280,7 @@ impl App {
                 root: &root,
                 interactive: false,
             };
-            let result = pipelines::advance(&runs, &pipeline, &mut state, &mut exec)
+            let result = crate::pipeline::drive(&runs, &pipeline, &mut state, &mut exec)
                 .map(|()| (pipeline, state))
                 .map_err(|e| format!("{e:#}"));
             Job::Pipeline(Box::new(result))

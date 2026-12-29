@@ -215,14 +215,87 @@ pub(crate) fn reopen_with_review(
     let number = teams_application::pull_request_number(url)
         .with_context(|| format!("cannot read the pull request number from {url}"))?;
     let store = teams_infra::FsTeamStore::open(&env.home)?;
-    let comments =
+    let handled = ids(state, HANDLED);
+    let mut comments =
         teams_application::fetch_review(&store, &env.secrets, &env.hosts, team, repo, number)?;
+    comments.retain(|c| !handled.contains(&c.id));
     if comments.is_empty() {
         return Ok(None);
     }
     let feedback = format!("Review comments on {url}:\n{}", review_feedback(&comments));
     let target = pipelines::reopen(state, pipeline, &feedback)?;
+    let pending: Vec<&str> = comments.iter().map(|c| c.id.as_str()).collect();
+    state.vars.insert(PENDING.into(), pending.join(" "));
     Ok(Some((comments.len(), target)))
+}
+
+const PENDING: &str = "review_pending";
+const HANDLED: &str = "review_handled";
+
+fn ids(state: &State, key: &str) -> Vec<String> {
+    state
+        .vars
+        .get(key)
+        .map(|v| v.split_whitespace().map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+pub(crate) fn answer_review(
+    env: &Env,
+    team: &teams_domain::TeamName,
+    pipeline: &Pipeline,
+    state: &mut State,
+) -> Result<usize> {
+    if state.status != Status::Done || !state.vars.contains_key(PENDING) {
+        return Ok(0);
+    }
+    let pending = ids(state, PENDING);
+    state.vars.remove(PENDING);
+    let mut handled = ids(state, HANDLED);
+    handled.extend(pending.iter().cloned());
+    state.vars.insert(HANDLED.into(), handled.join(" "));
+    if !pipeline.reply_on_review {
+        return Ok(0);
+    }
+    let (url, repo) = delivered_pr(state).context("the run has no pull request to answer on")?;
+    let number = teams_application::pull_request_number(url)
+        .with_context(|| format!("cannot read the pull request number from {url}"))?
+        .to_string();
+    let repo = repo.to_string();
+    let store = teams_infra::FsTeamStore::open(&env.home)?;
+    let mut comments =
+        teams_application::fetch_review(&store, &env.secrets, &env.hosts, team, &repo, &number)?;
+    comments.retain(|c| pending.contains(&c.id));
+    let body = format!(
+        "Addressed in the latest push (Argus pipeline run {}).",
+        state.id
+    );
+    teams_application::reply_review(
+        &store,
+        &env.secrets,
+        &env.hosts,
+        team,
+        &repo,
+        &number,
+        &comments,
+        &body,
+    )
+}
+
+pub(crate) fn drive(
+    runs: &pipelines::RunStore,
+    pipeline: &Pipeline,
+    state: &mut State,
+    exec: &mut Exec,
+) -> Result<()> {
+    pipelines::advance(runs, pipeline, state, exec)?;
+    let team = teams_domain::TeamName::new(exec.team)?;
+    match answer_review(exec.env, &team, pipeline, state) {
+        Ok(0) => {}
+        Ok(n) => println!("replied to {n} review comment(s) on the pull request"),
+        Err(error) => println!("could not reply on the pull request: {error:#}"),
+    }
+    runs.save(state)
 }
 
 pub(crate) fn report(pipeline: &Pipeline, state: &State) -> Result<()> {

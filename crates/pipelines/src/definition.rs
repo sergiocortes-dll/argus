@@ -52,6 +52,7 @@ pub struct Pipeline {
     pub description: String,
     pub inputs: Vec<Input>,
     pub stages: Vec<Stage>,
+    pub reply_on_review: bool,
 }
 
 impl Pipeline {
@@ -72,6 +73,12 @@ struct File {
     #[serde(default)]
     inputs: Vec<Input>,
     stages: Vec<StageFile>,
+    #[serde(default = "yes")]
+    reply_on_review: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Deserialize)]
@@ -211,6 +218,7 @@ pub fn parse(name: &str, text: &str) -> Result<Pipeline> {
         description: file.description,
         inputs: file.inputs,
         stages,
+        reply_on_review: file.reply_on_review,
     })
 }
 

@@ -17,6 +17,7 @@ pub struct Issue {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewComment {
+    pub id: String,
     pub author: String,
     pub path: Option<String>,
     pub line: Option<u64>,
@@ -96,7 +97,37 @@ pub fn fetch_review(
         bail!("{number:?} is not a pull request number");
     }
     let slug = repo_name_from_url(&repository.url).unwrap_or(repo);
-    host_for(&loaded, credentials, hosts)?.review_comments(slug, number)
+    let mut comments = host_for(&loaded, credentials, hosts)?.review_comments(slug, number)?;
+    comments.retain(|c| !c.body.contains(REPLY_MARK));
+    Ok(comments)
+}
+
+pub const REPLY_MARK: &str = "<!-- argus -->";
+
+#[allow(clippy::too_many_arguments)]
+pub fn reply_review(
+    store: &impl TeamStore,
+    credentials: &impl Credentials,
+    hosts: &impl Hosts,
+    team: &TeamName,
+    repo: &str,
+    number: &str,
+    comments: &[ReviewComment],
+    body: &str,
+) -> Result<usize> {
+    let (_, loaded) = open_team(store, team)?;
+    let repository = loaded
+        .repositories()
+        .iter()
+        .find(|r| r.name.as_str() == repo)
+        .with_context(|| format!("team {team} has no repository {repo}"))?;
+    let slug = repo_name_from_url(&repository.url).unwrap_or(repo);
+    let host = host_for(&loaded, credentials, hosts)?;
+    let body = format!("{}\n\n{REPLY_MARK}", body.trim());
+    for comment in comments {
+        host.reply(slug, number, comment, &body)?;
+    }
+    Ok(comments.len())
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {
@@ -343,10 +374,43 @@ mod tests {
     }
 
     #[test]
-    fn review_comments_and_numbers() {
+    fn replies_carry_the_mark() {
         let (store, _, credentials, hosts, team, _) = team_with_worktree();
         let comments = fetch_review(&store, &credentials, &hosts, &team, "api", "4").unwrap();
-        assert_eq!(comments[0].body, "rename this in api-server #4");
+        let sent = reply_review(
+            &store,
+            &credentials,
+            &hosts,
+            &team,
+            "api",
+            "4",
+            &comments,
+            "Addressed in abc.",
+        )
+        .unwrap();
+        assert_eq!(sent, 1);
+        let replies = hosts.replies.lock().unwrap();
+        assert_eq!(replies[0].0, "inline-1");
+        assert_eq!(replies[0].1, format!("Addressed in abc.\n\n{REPLY_MARK}"));
+    }
+
+    #[test]
+    fn review_comments_and_numbers() {
+        let (store, _, credentials, mut hosts, team, _) = team_with_worktree();
+        hosts.comments.push(ReviewComment {
+            id: "issue-2".into(),
+            author: "sergio".into(),
+            path: None,
+            line: None,
+            body: format!("Addressed.\n\n{REPLY_MARK}"),
+        });
+        let comments = fetch_review(&store, &credentials, &hosts, &team, "api", "4").unwrap();
+        assert_eq!(
+            comments.len(),
+            1,
+            "Argus's own replies are not review comments"
+        );
+        assert_eq!(comments[0].body, "rename this");
         assert!(fetch_review(&store, &credentials, &hosts, &team, "api", "x").is_err());
         assert_eq!(
             pull_request_number("https://github.com/a/b/pull/12"),

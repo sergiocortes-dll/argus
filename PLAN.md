@@ -223,7 +223,7 @@ Goal: the developer plans and sends one instruction; agents do the rest inside t
 - F12-2 Jira intake (site, email and API token in the keyring), once it can be tested.
 - F12-3 ✅ Pull request review comments back into the pipeline (`argus pipeline review <run>` reopens a delivered run at implement; deliver updates the same pull request). Verified end to end on GitHub (argus-sandbox PR #2).
 - F12-4 ✅ Review loop in the pipelines panel.
-- F12-5 Optional replies on the pull request once each comment is addressed.
+- F12-5 Replies on the pull request once each comment is addressed (`reply_on_review`, default on); handled comments are not sent back again. Verified against fake GitHub and Bitbucket servers; real GitHub check pending a fresh sign-in of the sandbox team.
 
 ### Later
 MCP client (`rmcp`), AI autocomplete, shareable themes, GitLab / Azure DevOps adapters.

@@ -176,6 +176,8 @@ pub(crate) struct FakeHosts {
     pub token: String,
     pub repos: Vec<RemoteRepo>,
     pub open_pr: Option<String>,
+    pub comments: Vec<crate::ReviewComment>,
+    pub replies: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
 }
 
 impl FakeHosts {
@@ -184,6 +186,14 @@ impl FakeHosts {
             token: token.to_owned(),
             repos: Vec::new(),
             open_pr: None,
+            comments: vec![crate::ReviewComment {
+                id: "inline-1".into(),
+                author: "ana".into(),
+                path: Some("src/lib.rs".into()),
+                line: Some(3),
+                body: "rename this".into(),
+            }],
+            replies: Default::default(),
         }
     }
 }
@@ -192,6 +202,8 @@ struct FakeHost {
     valid: bool,
     repos: Vec<RemoteRepo>,
     open_pr: Option<String>,
+    comments: Vec<crate::ReviewComment>,
+    replies: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
 }
 
 impl RepoHost for FakeHost {
@@ -230,14 +242,24 @@ impl RepoHost for FakeHost {
         Ok(self.open_pr.clone())
     }
 
-    fn review_comments(&self, repo: &str, number: &str) -> Result<Vec<crate::ReviewComment>> {
+    fn review_comments(&self, _repo: &str, _number: &str) -> Result<Vec<crate::ReviewComment>> {
         self.verify()?;
-        Ok(vec![crate::ReviewComment {
-            author: "ana".into(),
-            path: Some("src/lib.rs".into()),
-            line: Some(3),
-            body: format!("rename this in {repo} #{number}"),
-        }])
+        Ok(self.comments.clone())
+    }
+
+    fn reply(
+        &self,
+        _repo: &str,
+        _number: &str,
+        to: &crate::ReviewComment,
+        body: &str,
+    ) -> Result<()> {
+        self.verify()?;
+        self.replies
+            .lock()
+            .unwrap()
+            .push((to.id.clone(), body.to_string()));
+        Ok(())
     }
 }
 
@@ -252,6 +274,8 @@ impl Hosts for FakeHosts {
             valid: credential.token == self.token,
             repos: self.repos.clone(),
             open_pr: self.open_pr.clone(),
+            comments: self.comments.clone(),
+            replies: self.replies.clone(),
         }))
     }
 }

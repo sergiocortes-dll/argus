@@ -165,6 +165,7 @@ impl RepoHost for Bitbucket {
             .filter(|c| c["deleted"] != true && c["resolution"].is_null())
             .filter_map(|c| {
                 comment(
+                    c["id"].to_string(),
                     &c["user"]["display_name"],
                     &c["inline"]["path"],
                     &c["inline"]["to"],
@@ -172,6 +173,32 @@ impl RepoHost for Bitbucket {
                 )
             })
             .collect())
+    }
+
+    fn reply(&self, repo: &str, n: &str, to: &ReviewComment, body: &str) -> Result<()> {
+        let url = format!(
+            "{}/repositories/{}/{}/pullrequests/{}/comments",
+            self.api,
+            self.workspace,
+            slug(repo)?,
+            number(n)?
+        );
+        let parent: u64 = to
+            .id
+            .parse()
+            .with_context(|| format!("{:?} is not a Bitbucket comment id", to.id))?;
+        let request = json!({"content": {"raw": body}, "parent": {"id": parent}});
+        let response =
+            self.http
+                .post_json(&url, &Auth::Basic(&self.user, &self.token), &[], &request)?;
+        match response.status {
+            200..=299 => Ok(()),
+            401 => bail!("Bitbucket rejected the email or API token (401)"),
+            403 => bail!(
+                "the API token cannot comment on pull requests (403); it needs the write:pullrequest:bitbucket scope"
+            ),
+            status => bail!("Bitbucket refused the reply ({status})"),
+        }
     }
 
     fn issue(&self, repo: &str, id: &str) -> Result<Issue> {
@@ -314,9 +341,16 @@ fn number(n: &str) -> Result<&str> {
     Ok(n)
 }
 
-fn comment(author: &Value, path: &Value, line: &Value, body: &Value) -> Option<ReviewComment> {
+fn comment(
+    id: String,
+    author: &Value,
+    path: &Value,
+    line: &Value,
+    body: &Value,
+) -> Option<ReviewComment> {
     let body = text(body);
     (!body.trim().is_empty()).then(|| ReviewComment {
+        id,
         author: text(author),
         path: path.as_str().map(str::to_owned),
         line: line.as_u64(),
@@ -377,6 +411,7 @@ impl RepoHost for GitHub {
             .filter(|item| item["user"]["type"] != "Bot")
         {
             found.extend(comment(
+                format!("review-{}", review["id"]),
                 &review["user"]["login"],
                 &Value::Null,
                 &Value::Null,
@@ -391,6 +426,7 @@ impl RepoHost for GitHub {
             .filter(|item| item["user"]["type"] != "Bot")
         {
             found.extend(comment(
+                format!("inline-{}", c["id"]),
                 &c["user"]["login"],
                 &c["path"],
                 &c["line"],
@@ -405,6 +441,7 @@ impl RepoHost for GitHub {
             .filter(|item| item["user"]["type"] != "Bot")
         {
             found.extend(comment(
+                format!("issue-{}", c["id"]),
                 &c["user"]["login"],
                 &Value::Null,
                 &Value::Null,
@@ -412,6 +449,39 @@ impl RepoHost for GitHub {
             ));
         }
         Ok(found)
+    }
+
+    fn reply(&self, repo: &str, n: &str, to: &ReviewComment, body: &str) -> Result<()> {
+        let base = format!("{}/repos/{}/{}", self.api, self.workspace, slug(repo)?);
+        let n = number(n)?;
+        let (url, body) = match to.id.strip_prefix("inline-") {
+            Some(id) if id.chars().all(|c| c.is_ascii_digit()) => (
+                format!("{base}/pulls/{n}/comments/{id}/replies"),
+                body.to_string(),
+            ),
+            _ => {
+                let quote = to.body.trim().lines().next().unwrap_or_default();
+                (
+                    format!("{base}/issues/{n}/comments"),
+                    format!("> **{}**: {quote}\n\n{body}", to.author),
+                )
+            }
+        };
+        let response = self.http.post_json(
+            &url,
+            &Auth::Bearer(&self.token),
+            &GITHUB_HEADERS,
+            &json!({ "body": body }),
+        )?;
+        match response.status {
+            200..=299 => Ok(()),
+            401 => bail!("GitHub rejected the token (401)"),
+            403 | 404 => bail!(
+                "GitHub refused the reply ({}); the token needs write access to pull requests",
+                response.status
+            ),
+            status => bail!("GitHub refused the reply ({status})"),
+        }
     }
 
     fn issue(&self, repo: &str, id: &str) -> Result<Issue> {
@@ -666,7 +736,9 @@ mod tests {
                 ok(
                     r#"[{"user":{"login":"ana"},"body":"Please add tests"},{"user":{"login":"bo"},"body":""},{"user":{"login":"copilot[bot]","type":"Bot"},"body":"no quota"}]"#,
                 ),
-                ok(r#"[{"user":{"login":"ana"},"path":"src/a.rs","line":4,"body":"rename"}]"#),
+                ok(
+                    r#"[{"id":55,"user":{"login":"ana"},"path":"src/a.rs","line":4,"body":"rename"}]"#,
+                ),
                 ok(r#"[{"user":{"login":"cy"},"body":"looks close"}]"#),
             ]
         });
@@ -689,6 +761,91 @@ mod tests {
             (Some("src/a.rs"), Some(4))
         );
         assert!(host.review_comments("api", "3/../x").is_err());
+        assert_eq!(comments[1].id, "inline-55");
+    }
+
+    #[test]
+    fn github_replies_in_the_thread_or_quotes_on_the_pull_request() {
+        let created = || Reply {
+            status: 201,
+            headers: Vec::new(),
+            body: "{}".into(),
+        };
+        let (base, requests) = serve(|_| vec![created(), created(), status(403)]);
+        let host = github(&base);
+        let mut to = ReviewComment {
+            id: "inline-55".into(),
+            author: "ana".into(),
+            path: Some("src/a.rs".into()),
+            line: Some(4),
+            body: "rename".into(),
+        };
+        host.reply("api", "3", &to, "Done.").unwrap();
+        let sent = requests.recv().unwrap();
+        assert_eq!(
+            sent.line,
+            "POST /repos/acme/api/pulls/3/comments/55/replies HTTP/1.1"
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&sent.body).unwrap()["body"],
+            "Done."
+        );
+        to.id = "review-7".into();
+        to.body = "Please add tests\nand docs".into();
+        host.reply("api", "3", &to, "Done.").unwrap();
+        let sent = requests.recv().unwrap();
+        assert_eq!(sent.line, "POST /repos/acme/api/issues/3/comments HTTP/1.1");
+        assert_eq!(
+            serde_json::from_str::<Value>(&sent.body).unwrap()["body"],
+            "> **ana**: Please add tests\n\nDone."
+        );
+        let err = format!("{:#}", host.reply("api", "3", &to, "Done.").unwrap_err());
+        assert!(err.contains("write access"), "{err}");
+    }
+
+    #[test]
+    fn bitbucket_replies_under_the_comment() {
+        let (base, requests) = serve(|_| {
+            vec![Reply {
+                status: 201,
+                headers: Vec::new(),
+                body: "{}".into(),
+            }]
+        });
+        let host = bitbucket(&base);
+        let to = ReviewComment {
+            id: "812".into(),
+            author: "Ana".into(),
+            path: None,
+            line: None,
+            body: "fix null".into(),
+        };
+        host.reply("ark_db", "9", &to, "Done.").unwrap();
+        let sent = requests.recv().unwrap();
+        assert_eq!(
+            sent.line,
+            "POST /repositories/tekusco/ark_db/pullrequests/9/comments HTTP/1.1"
+        );
+        let body: Value = serde_json::from_str(&sent.body).unwrap();
+        assert_eq!(
+            (
+                body["parent"]["id"].as_u64(),
+                body["content"]["raw"].as_str()
+            ),
+            (Some(812), Some("Done."))
+        );
+        assert!(
+            host.reply(
+                "ark_db",
+                "9",
+                &ReviewComment {
+                    id: "x".into(),
+                    ..to
+                },
+                "Done."
+            )
+            .is_err()
+        );
     }
 
     #[test]
