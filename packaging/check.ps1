@@ -1,11 +1,12 @@
 # Installs, runs and uninstalls the built packages. Changes PATH and Program Files: for CI machines only.
 $ErrorActionPreference = 'Stop'
+trap { Write-Output "::error title=installers::$_"; exit 1 }
 if (-not $env:CI) { throw 'refusing to install packages outside CI' }
 
 function Full-Path {
     $m = [Environment]::GetEnvironmentVariable('Path', 'Machine')
     $u = [Environment]::GetEnvironmentVariable('Path', 'User')
-    "$m;$u"
+    (("$m;$u" -split ';') | Where-Object { $_ }) -join ';'
 }
 
 function Run($file, $arguments) {
@@ -50,4 +51,5 @@ Check 'MSI' $dir
 Run msiexec "/x `"$msi`" /qn"
 Check-Gone 'MSI' $dir
 
-if ((Full-Path) -ne $before) { throw 'PATH differs from before the installs' }
+$changed = Compare-Object ($before -split ';') ((Full-Path) -split ';')
+if ($changed) { throw "PATH differs from before the installs: $($changed | ForEach-Object { $_.SideIndicator + $_.InputObject })" }

@@ -15,4 +15,4 @@ if ($Action -eq 'add') { $others += $Dir }
 $key.SetValue('Path', ($others -join ';'), 'ExpandString')
 # Clearing a variable that does not exist still tells running programs to reload the environment.
 [Environment]::SetEnvironmentVariable('ARGUS_PATH_REFRESH', $null, 'User')
-Write-Output "PATH: $Action $Dir"
+"PATH: $Action $Dir"
