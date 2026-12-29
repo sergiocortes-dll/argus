@@ -15,13 +15,7 @@ fi
 cp target/release/argus-console.exe "$dir/argus.com"
 exe=$(cygpath -w "$dir/argus.exe")
 winDir=$(cygpath -w "$dir")
-powershell.exe -NoProfile -Command "
-\$path = [Environment]::GetEnvironmentVariable('Path', 'User')
-if ((\$path -split ';') -notcontains '$winDir') {
-    [Environment]::SetEnvironmentVariable('Path', ((\$path.TrimEnd(';'), '$winDir') -join ';'), 'User')
-    Write-Output 'Added $winDir to your user PATH: new terminals run argus directly.'
-}
-"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging/path.ps1 add "$winDir"
 
 powershell.exe -NoProfile -Command "
 \$desktop = [Environment]::GetFolderPath('Desktop')

@@ -7,6 +7,8 @@ on:
     paths:
       - .github/workflows/release.yml
       - assets/**
+      - packaging/**
+      - crates/console/**
       - crates/app/Cargo.toml
       - crates/app/build.rs
 
@@ -44,6 +46,10 @@ jobs:
           [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "Cargo.toml has $version, tag is $GITHUB_REF_NAME"; exit 1; }
       - run: cargo install cargo-packager --locked --version 0.11.8
       - run: cargo packager --release -p app -f ${{ matrix.formats }} -v
+      - name: Install, run and uninstall each Windows package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: packaging/check.ps1
       - name: Collect packages
         shell: bash
         run: |

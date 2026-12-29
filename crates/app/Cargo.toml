@@ -54,9 +54,34 @@ identifier = "dev.argus.terminal"
 description = "Agentic GPU terminal with teams, worktrees and blocks"
 publisher = "Argus"
 category = "DeveloperTool"
-before-packaging-command = "cargo build --release -p app"
+before-packaging-command = "cargo build --release -p app -p argus-console"
 binaries = [{ path = "argus", main = true }]
 icons = ["../../assets/argus-32.png", "../../assets/argus-128.png", "../../assets/argus-256.png", "../../assets/argus-512.png", "../../assets/argus.ico"]
+
+[package.metadata.packager.wix]
+fragment-paths = ["../../packaging/console.wxs"]
+component-refs = ["ConsoleLauncher"]
+
+# Paths are relative to target/release/.cargo-packager/nsis/x64.
+[package.metadata.packager.nsis]
+preinstall-section = '''
+Section ConsoleLauncher
+  SetOutPath $INSTDIR
+  File "/oname=argus.com" "..\..\..\argus-console.exe"
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\path.ps1" "..\..\..\..\..\packaging\path.ps1"
+  nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\path.ps1" add "$INSTDIR"'
+  Pop $0
+SectionEnd
+
+Section un.ConsoleLauncher
+  Delete "$INSTDIR\argus.com"
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\path.ps1" "..\..\..\..\..\packaging\path.ps1"
+  nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\path.ps1" remove "$INSTDIR"'
+  Pop $0
+SectionEnd
+'''
 
 [package.metadata.packager.deb]
 depends = ["libxkbcommon0", "libwayland-client0"]

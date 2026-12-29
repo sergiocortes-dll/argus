@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="ConsoleLauncher" Guid="6E0B7C52-3C1D-4B7A-9D43-5A2F1E8C7B90" Win64="yes">
+        <File Id="ArgusCom" Name="argus.com" Source="..\..\..\argus-console.exe" KeyPath="yes" />
+        <Environment Id="ArgusPath" Name="PATH" Value="[INSTALLDIR]" Action="set" Part="last" System="yes" Permanent="no" />
+      </Component>
+    </DirectoryRef>
+  </Fragment>
+</Wix>
