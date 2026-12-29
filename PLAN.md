@@ -4,6 +4,7 @@ Agentic, team-oriented terminal written in Rust. Cross-platform (Windows, Linux,
 
 ## 1. Goals
 
+- **Main goal: a software factory**, for Tekus and for any developer who wants to start or run a business. You plan and send one instruction; agents do the rest, autonomous but traceable, with good practices and with scripts for the deterministic steps; you validate the result.
 - Replace Warp as the daily terminal.
 - Idle memory < 150 MB with 3 tabs open; startup < 300 ms.
 - Work is organized by **teams** (e.g. `tekus`, `personal`): each team has its own git provider, repositories, worktrees, tasks, rules, secrets and specials.

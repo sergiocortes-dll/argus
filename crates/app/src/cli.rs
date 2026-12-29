@@ -35,7 +35,9 @@ const VALUED: [&str; 14] = [
     "--team",
     "--title",
 ];
-const USAGE: &str = "usage:
+pub(crate) const USAGE: &str = "usage:
+  argus                 open the terminal
+  argus --help | --version
   argus team list | use <name> | new <name> [--root <dir>] [--template <path template>]
   argus repo list | remote | add <url or remote name> [--name <name>] [--branch <base branch>]
   argus task list | new <id> <title...> --type <type> [--sprint <sprint>] | close <id>

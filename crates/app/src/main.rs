@@ -1063,6 +1063,10 @@ fn main() -> Result<()> {
         attach_console();
     }
     let args = Args::parse()?;
+    if let Some(info) = &args.info {
+        println!("{info}");
+        return Ok(());
+    }
     if let Some(command) = &args.command {
         let home = config::dir().ok_or_else(|| anyhow::anyhow!("no home folder"))?;
         return cli::run(&teams::Env::os(home), command);
@@ -1139,6 +1143,7 @@ fn main() -> Result<()> {
 #[derive(Default)]
 struct Args {
     command: Option<Vec<String>>,
+    info: Option<String>,
     bench: bool,
     script: Option<PathBuf>,
     out: Option<PathBuf>,
@@ -1158,10 +1163,17 @@ impl Args {
         }
         while let Some(arg) = it.next() {
             match arg.to_str() {
+                Some("--help" | "-h" | "help") => args.info = Some(cli::USAGE.into()),
+                Some("--version" | "-V") => {
+                    args.info = Some(format!("argus {}", env!("CARGO_PKG_VERSION")));
+                }
                 Some("--bench") => args.bench = true,
                 Some("--script") => args.script = it.next().map(PathBuf::from),
                 Some("--out") => args.out = it.next().map(PathBuf::from),
-                _ => anyhow::bail!("unknown argument {}", arg.to_string_lossy()),
+                _ => anyhow::bail!(
+                    "unknown argument {}; see argus --help",
+                    arg.to_string_lossy()
+                ),
             }
         }
         Ok(args)

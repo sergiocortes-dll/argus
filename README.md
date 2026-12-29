@@ -1,0 +1,120 @@
+# Argus
+
+A GPU-rendered terminal that doubles as a software factory: you plan and give one instruction, AI agents do the work, and you approve the result. Written in Rust for Windows, macOS and Linux.
+
+- **You plan and approve.** A pipeline stops at gates, by default at the plan and again before anything is pushed.
+- **Agents do the work, in isolation.** Each task has its own git worktree, and the team's policy decides what an agent may read, write or run.
+- **Scripts do what does not need an agent.** Checks, commits, pushes and pull requests are actions, not prompts.
+- **Everything is recorded.** Each run keeps its messages, tool calls, approvals and output, live or later.
+- **Bring your own agent.** Claude Code, the Anthropic API, OpenAI-compatible servers such as Ollama, or any command that reads a prompt and prints a reply.
+
+It is also a terminal for daily use: tabs, splits, search, clickable links and command blocks.
+
+> Argus is young (v0.1). It is developed and tested on Windows; the macOS and Linux packages are built and unit-tested in CI but have not been tried by hand.
+
+## Install
+
+Download a package from the [latest release](https://github.com/sergiocortes-dll/argus/releases/latest):
+
+| System | File |
+|---|---|
+| Windows, your user only | `argus_<version>_x64-setup.exe` |
+| Windows, all users | `argus_<version>_x64_en-US.msi` |
+| macOS, Apple silicon | `Argus_<version>_aarch64.dmg` |
+| Debian, Ubuntu | `argus_<version>_amd64.deb` |
+
+The packages are not signed yet, so Windows and macOS may warn you the first time. `SHA256SUMS.txt` in the release has the checksums.
+
+To build from source you need stable Rust: `cargo build --release`. The binary is `target/release/argus`.
+
+## Your first pipeline
+
+You need [git](https://git-scm.com), a GitHub repository you can push to, and an agent. This example uses [Claude Code](https://code.claude.com), already installed and signed in. Agents use your own account and its limits.
+
+1. Choose the agent in `~/.argus/config.toml` (on Windows, `%USERPROFILE%\.argus\config.toml`):
+
+   ```toml
+   [agent]
+   profile = "cc"
+
+   [agent.profiles.cc]
+   provider = "claude-code"
+   ```
+
+2. Create a team, sign in to GitHub and add the repository:
+
+   ```sh
+   argus team new demo
+   argus git login
+   argus repo add https://github.com/you/your-repo.git --name your-repo
+   ```
+
+3. Open a task and give it a worktree:
+
+   ```sh
+   argus task new T-1 "Add a health endpoint" --type feat
+   argus worktree new T-1 your-repo
+   ```
+
+4. Start the pipeline:
+
+   ```sh
+   argus pipeline init generic
+   argus pipeline start generic workdir=T-1 -- "Add a /health endpoint that returns 200"
+   ```
+
+   To work from an issue, replace the instruction with `--issue your-repo#12`.
+
+5. It stops when the plan is ready. Read it, then approve it or send it back:
+
+   ```sh
+   argus pipeline status <run>
+   argus pipeline approve <run>
+   argus pipeline reject <run> "Cover the error case too"
+   ```
+
+6. The agent implements and reviews the change, and the pipeline stops again. Approving this gate commits, pushes and opens the pull request. Argus never force-pushes.
+
+7. If the pull request gets review comments, `argus pipeline review <run>` sends them back to the agent. After you approve, it updates the same pull request and replies to each comment.
+
+You can do steps 4 to 7 inside the app too, with `Ctrl+Shift+P`. `argus --help` lists every command.
+
+## Make it yours
+
+Each team is a folder of plain files:
+
+| Path in the team folder | What it holds |
+|---|---|
+| `rules/` | Instructions every agent gets |
+| `actions/` | Your scripts, each with a small `.toml` describing its inputs |
+| `pipelines/` | Stages, gates and prompts, in `.toml` |
+| `roles/` | Extra instructions for one kind of stage, such as a reviewer |
+| `runs/` | The record of every run |
+
+Add an action named `verify` that runs your tests and the generic pipeline runs it before the review. The settings, with their defaults, are in [`config.example.toml`](config.example.toml).
+
+## Shortcuts
+
+Defaults on Windows and Linux. On macOS most use `Cmd` instead of `Ctrl+Shift`. All of them can be changed in the config file.
+
+| Keys | Action |
+|---|---|
+| `Ctrl+Shift+T`, `Ctrl+Shift+W` | New tab, close pane |
+| `Ctrl+Tab`, `Ctrl+1`…`9` | Next tab, go to a tab |
+| `Ctrl+Shift+D`, `Ctrl+Shift+E` | Split right, split down |
+| `Alt+arrows` | Move between panes |
+| `Ctrl+Shift+C`, `Ctrl+Shift+V` | Copy, paste |
+| `Ctrl+Shift+F` | Search |
+| `Ctrl+Shift+Up`, `Ctrl+Shift+Down` | Select a command block |
+| `Ctrl+Space` | Agent |
+| `Ctrl+Shift+P`, `Ctrl+Shift+R`, `Ctrl+Shift+A` | Pipelines, runs, actions |
+| `Ctrl+Shift+O`, `Ctrl+Shift+K` | Teams, tasks and worktrees |
+
+## Security
+
+- Git tokens and API keys stay in the operating system's credential store, never in the team folder.
+- Agents run on your machine with your user's permissions. The team policy limits them, but it is not a sandbox: read the plan and the changes before you approve.
+
+## Development
+
+[`PLAN.md`](PLAN.md) has the design and the roadmap; [`CLAUDE.md`](CLAUDE.md) has the working notes. `cargo test --workspace` runs the tests, `scripts/ui.sh` the interface scripts and `scripts/bench.sh` the startup and memory budgets.
