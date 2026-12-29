@@ -53,3 +53,7 @@ Check-Gone 'MSI' $dir
 
 $changed = Compare-Object ($before -split ';') ((Full-Path) -split ';')
 if ($changed) { throw "PATH differs from before the installs: $($changed | ForEach-Object { $_.SideIndicator + $_.InputObject })" }
+
+Write-Output "::notice title=installers::NSIS and MSI install, run from PATH and uninstall cleanly"
+# GitHub ends the step with the last program's exit code, and the wrong command above returns 1.
+exit 0
