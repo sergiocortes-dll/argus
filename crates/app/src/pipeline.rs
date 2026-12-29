@@ -215,7 +215,8 @@ pub(crate) fn reopen_with_review(
     let number = teams_application::pull_request_number(url)
         .with_context(|| format!("cannot read the pull request number from {url}"))?;
     let store = teams_infra::FsTeamStore::open(&env.home)?;
-    let handled = ids(state, HANDLED);
+    let mut handled = ids(state, HANDLED);
+    handled.extend(reviewed(&store, team, repo, number));
     let mut comments =
         teams_application::fetch_review(&store, &env.secrets, &env.hosts, team, repo, number)?;
     comments.retain(|c| !handled.contains(&c.id));
@@ -231,6 +232,33 @@ pub(crate) fn reopen_with_review(
 
 const PENDING: &str = "review_pending";
 const HANDLED: &str = "review_handled";
+
+fn reviewed_file(
+    store: &teams_infra::FsTeamStore,
+    team: &teams_domain::TeamName,
+    repo: &str,
+    number: &str,
+) -> Option<std::path::PathBuf> {
+    use teams_application::TeamStore;
+    let root = store.root(team).ok()??;
+    Some(
+        root.join(pipelines::PIPELINES_DIR)
+            .join("reviewed")
+            .join(format!("{repo}-{number}.txt")),
+    )
+}
+
+fn reviewed(
+    store: &teams_infra::FsTeamStore,
+    team: &teams_domain::TeamName,
+    repo: &str,
+    number: &str,
+) -> Vec<String> {
+    reviewed_file(store, team, repo, number)
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map(|text| text.split_whitespace().map(str::to_string).collect())
+        .unwrap_or_default()
+}
 
 fn ids(state: &State, key: &str) -> Vec<String> {
     state
@@ -254,15 +282,27 @@ pub(crate) fn answer_review(
     let mut handled = ids(state, HANDLED);
     handled.extend(pending.iter().cloned());
     state.vars.insert(HANDLED.into(), handled.join(" "));
-    if !pipeline.reply_on_review {
+    let Some((url, repo)) = delivered_pr(state) else {
         return Ok(0);
-    }
-    let (url, repo) = delivered_pr(state).context("the run has no pull request to answer on")?;
+    };
     let number = teams_application::pull_request_number(url)
         .with_context(|| format!("cannot read the pull request number from {url}"))?
         .to_string();
     let repo = repo.to_string();
     let store = teams_infra::FsTeamStore::open(&env.home)?;
+    if let Some(path) = reviewed_file(&store, team, &repo, &number) {
+        let mut all = reviewed(&store, team, &repo, &number);
+        all.extend(pending.iter().cloned());
+        all.sort();
+        all.dedup();
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(&path, all.join("\n") + "\n")?;
+    }
+    if !pipeline.reply_on_review {
+        return Ok(0);
+    }
     let mut comments =
         teams_application::fetch_review(&store, &env.secrets, &env.hosts, team, &repo, &number)?;
     comments.retain(|c| pending.contains(&c.id));
