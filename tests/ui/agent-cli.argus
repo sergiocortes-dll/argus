@@ -1,0 +1,29 @@
+wait-for PS C:\
+cli team new acme
+type $env:ARGUS_HOME = '{home}'; $env:ARGUS_SCRIPTED_LLM = '{cwd}/tests/ui/agent-cli.json'; cd '{home}/teams/acme'
+key enter
+wait-blocks 1
+type & '{bin}argus-console.exe' agent run add a note
+key enter
+wait-for allow? [y/N]
+expect write_file wants to run: note.txt
+expect │ +hello
+shot asked
+type n
+key enter
+wait-for Stopped: you declined.
+wait-blocks 2
+type $env:ARGUS_SCRIPTED_LLM = '{cwd}/tests/ui/agent-cli-yes.json'; & '{bin}argus-console.exe' agent run add a note
+key enter
+wait 2500
+wait-for allow? [y/N]
+type y
+key enter
+wait-for Done: note.txt is written.
+wait-blocks 3
+type Get-Content note.txt
+key enter
+wait-blocks 4
+expect ✓ write_file
+expect hello
+shot allowed

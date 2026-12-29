@@ -278,6 +278,7 @@ impl App {
                 env,
                 team: &team,
                 root: &root,
+                interactive: false,
             };
             let result = pipelines::advance(&runs, &pipeline, &mut state, &mut exec)
                 .map(|()| (pipeline, state))

@@ -15,6 +15,7 @@ pub(crate) struct Exec<'a> {
     pub env: &'a Env,
     pub team: &'a str,
     pub root: &'a Path,
+    pub interactive: bool,
 }
 
 impl Exec<'_> {
@@ -83,6 +84,7 @@ impl Exec<'_> {
                 profile,
                 read_only: *read_only,
                 role,
+                interactive: self.interactive,
             },
             &mut crate::headless::print_event,
         )?;

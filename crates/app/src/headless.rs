@@ -23,6 +23,7 @@ pub(crate) struct Instruction<'a> {
     pub profile: Option<&'a crate::config::Profile>,
     pub read_only: bool,
     pub role: Option<Rule>,
+    pub interactive: bool,
 }
 
 pub(crate) struct Ran {
@@ -41,6 +42,54 @@ impl Approver for Refuse {
         );
         false
     }
+}
+
+struct AskTerminal(Rc<RefCell<Trace>>);
+
+impl Approver for AskTerminal {
+    fn approve(&mut self, request: &Approval) -> bool {
+        let allowed = ask_terminal(request);
+        self.0.borrow_mut().approval(request, allowed);
+        allowed
+    }
+}
+
+const PREVIEW_LINES: usize = 20;
+
+pub(crate) fn ask_terminal(request: &Approval) -> bool {
+    ask(
+        request,
+        &mut std::io::stdin().lock(),
+        &mut std::io::stdout().lock(),
+    )
+}
+
+fn ask(
+    request: &Approval,
+    input: &mut impl std::io::BufRead,
+    out: &mut impl std::io::Write,
+) -> bool {
+    let _ = writeln!(
+        out,
+        "\n? {} wants to run: {}",
+        request.tool, request.subject
+    );
+    if let Some(preview) = &request.preview {
+        let lines: Vec<&str> = preview.lines().collect();
+        for line in lines.iter().take(PREVIEW_LINES) {
+            let _ = writeln!(out, "  │ {line}");
+        }
+        if lines.len() > PREVIEW_LINES {
+            let _ = writeln!(out, "  │ … {} more lines", lines.len() - PREVIEW_LINES);
+        }
+    }
+    let _ = write!(out, "  allow? [y/N] ");
+    let _ = out.flush();
+    let mut answer = String::new();
+    if input.read_line(&mut answer).is_err() {
+        return false;
+    }
+    matches!(answer.trim(), "y" | "Y" | "yes" | "s" | "si" | "sí")
 }
 
 pub(crate) fn instruct(
@@ -89,7 +138,17 @@ pub(crate) fn instruct(
         Some(engine) => {
             let system = team_context(Some(task.team), &rule_files);
             let (catalog, _) = crate::builtins::catalog(task.root, task.home, task.team);
-            let mcp = crate::mcp::spec(task.home, task.team, run.as_deref(), &policy, &catalog);
+            let mut mcp = crate::mcp::spec(task.home, task.team, run.as_deref(), &policy, &catalog);
+            let channel = if task.interactive {
+                crate::approval::Channel::open(Box::new(ask_terminal))
+                    .map_err(|e| log::warn!("approvals: {e:#}"))
+                    .ok()
+            } else {
+                None
+            };
+            if let (Some(mcp), Some(channel)) = (&mut mcp, &channel) {
+                mcp.env.extend(channel.env());
+            }
             let request = engines::Request {
                 prompt: &prompt,
                 system: &system,
@@ -98,11 +157,21 @@ pub(crate) fn instruct(
                 policy: &policy,
                 mcp: mcp.as_ref(),
             };
-            engine.run(&request, &cancel, &mut forward).outcome
+            let outcome = engine.run(&request, &cancel, &mut forward).outcome;
+            for (approval, allowed) in channel.iter().flat_map(|c| c.decisions()) {
+                trace.borrow_mut().approval(&approval, allowed);
+            }
+            outcome
         }
         None => {
-            let provider =
-                crate::agent_ui::build_provider(profile, task.key).map_err(anyhow::Error::msg)?;
+            let provider: std::sync::Arc<dyn llm::LlmProvider> =
+                match std::env::var_os("ARGUS_SCRIPTED_LLM") {
+                    Some(path) => {
+                        std::sync::Arc::new(crate::fake_llm::Scripted::load(Path::new(&path))?)
+                    }
+                    None => crate::agent_ui::build_provider(profile, task.key)
+                        .map_err(anyhow::Error::msg)?,
+                };
             let mut tools = agent_infra::tools(task.cwd);
             let (found, errors) = crate::builtins::catalog(task.root, task.home, task.team);
             for error in errors {
@@ -114,8 +183,13 @@ pub(crate) fn instruct(
             let agent = Agent::new(tools, policy, settings.agent.max_steps);
             let mut chat =
                 provider.start(&system_prompt(Some(task.team), &rule_files), &agent.specs());
-            let mut approver = Refuse(trace.clone());
-            agent.run(&mut *chat, prompt, &mut approver, &cancel, &mut forward)
+            if task.interactive {
+                let mut approver = AskTerminal(trace.clone());
+                agent.run(&mut *chat, prompt, &mut approver, &cancel, &mut forward)
+            } else {
+                let mut approver = Refuse(trace.clone());
+                agent.run(&mut *chat, prompt, &mut approver, &cancel, &mut forward)
+            }
         }
     };
     drop(forward);
@@ -140,10 +214,55 @@ pub(crate) fn print_event(event: &AgentEvent) {
         AgentEvent::Denied { tool, reason } => println!("✗ {tool}: {reason}"),
         AgentEvent::Usage(usage) => {
             println!(
-                "· {} in · {} out",
+                " · {} in · {} out",
                 usage.input + usage.cache_read + usage.cache_write,
                 usage.output
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(preview: Option<String>) -> Approval {
+        Approval {
+            tool: "bash".into(),
+            subject: "git push".into(),
+            preview,
+        }
+    }
+
+    #[test]
+    fn only_a_yes_allows() {
+        for (answer, allowed) in [
+            ("y\n", true),
+            ("si\n", true),
+            ("\n", false),
+            ("no\n", false),
+            ("", false),
+        ] {
+            let mut out = Vec::new();
+            assert_eq!(
+                ask(&request(None), &mut answer.as_bytes(), &mut out),
+                allowed,
+                "{answer:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_long_preview_is_cut() {
+        let preview = (0..30)
+            .map(|i| format!("line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut out = Vec::new();
+        ask(&request(Some(preview)), &mut "n\n".as_bytes(), &mut out);
+        let shown = String::from_utf8(out).unwrap();
+        assert!(shown.contains("bash wants to run: git push"));
+        assert!(shown.contains("line 19") && !shown.contains("line 20"));
+        assert!(shown.contains("… 10 more lines"));
     }
 }

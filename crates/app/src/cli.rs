@@ -377,6 +377,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                     profile: None,
                     read_only: false,
                     role: None,
+                    interactive: std::io::IsTerminal::is_terminal(&std::io::stdin()),
                 },
                 &mut crate::headless::print_event,
             )?;
@@ -498,6 +499,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                 env,
                 team: &team_name,
                 root: &root,
+                interactive: std::io::IsTerminal::is_terminal(&std::io::stdin()),
             };
             pipelines::advance(&runs, &definition, &mut state, &mut exec)?;
             crate::pipeline::report(&definition, &state)?;
@@ -522,6 +524,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                 env,
                 team: &team_name,
                 root: &root,
+                interactive: std::io::IsTerminal::is_terminal(&std::io::stdin()),
             };
             pipelines::advance(&runs, &definition, &mut state, &mut exec)?;
             crate::pipeline::report(&definition, &state)?;
@@ -547,6 +550,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                 env,
                 team: &team_name,
                 root: &root,
+                interactive: std::io::IsTerminal::is_terminal(&std::io::stdin()),
             };
             pipelines::advance(&runs, &definition, &mut state, &mut exec)?;
             crate::pipeline::report(&definition, &state)?;

@@ -1,0 +1,4 @@
+[
+  {"text": "Writing the note.", "calls": [{"name": "write_file", "input": {"path": "note.txt", "content": "hello\n"}}]},
+  {"text": "Done: note.txt is written."}
+]

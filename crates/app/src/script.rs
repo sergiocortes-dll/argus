@@ -384,6 +384,10 @@ impl App {
                     Ok(exe) => text.replace("{bin}", &exe.with_file_name("").to_string_lossy()),
                     Err(_) => text,
                 };
+                let text = match std::env::current_dir() {
+                    Ok(dir) => text.replace("{cwd}", &dir.to_string_lossy()),
+                    Err(_) => text,
+                };
                 for c in text.chars() {
                     let key = if c == ' ' {
                         WinitKey::Named(WinitNamedKey::Space)
