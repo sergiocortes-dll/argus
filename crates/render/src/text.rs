@@ -261,7 +261,11 @@ fn span_attrs(family: Option<&str>, style: SpanStyle) -> Attrs<'_> {
     attrs
 }
 
-fn measure_cell(font_system: &mut FontSystem, font: &FontConfig, scale: f32) -> CellSize {
+pub(crate) fn measure_cell(
+    font_system: &mut FontSystem,
+    font: &FontConfig,
+    scale: f32,
+) -> CellSize {
     let metrics = metrics(font, scale);
     let mut probe = Buffer::new(font_system, metrics);
     probe.set_text(

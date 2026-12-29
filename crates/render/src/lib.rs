@@ -60,8 +60,22 @@ struct Gpu {
     queue: wgpu::Queue,
 }
 
+enum Fonts {
+    Loading(JoinHandle<(FontSystem, bool)>),
+    Ready(Box<(FontSystem, bool)>),
+}
+
+impl Fonts {
+    fn wait(self) -> (FontSystem, bool) {
+        match self {
+            Self::Loading(handle) => handle.join().unwrap_or_else(|_| fonts::font_system(None)),
+            Self::Ready(fonts) => *fonts,
+        }
+    }
+}
+
 pub struct Preload {
-    fonts: JoinHandle<(FontSystem, bool)>,
+    fonts: Fonts,
     gpu: Option<JoinHandle<Option<Gpu>>>,
 }
 
@@ -75,16 +89,25 @@ impl Preload {
         // Linux backends may need the window's display connection.
         let gpu = cfg!(any(windows, target_os = "macos"))
             .then(|| std::thread::spawn(|| pollster::block_on(headless_gpu())));
-        Self { fonts, gpu }
+        Self {
+            fonts: Fonts::Loading(fonts),
+            gpu,
+        }
+    }
+
+    pub fn cell_size(self, font: &FontConfig, scale: f32) -> (Self, CellSize) {
+        let mut fonts = self.fonts.wait();
+        let cell = text::measure_cell(&mut fonts.0, font, scale);
+        let preload = Self {
+            fonts: Fonts::Ready(Box::new(fonts)),
+            gpu: self.gpu,
+        };
+        (preload, cell)
     }
 
     fn finish(self) -> ((FontSystem, bool), Option<Gpu>) {
         let gpu = self.gpu.and_then(|h| h.join().ok().flatten());
-        let fonts = self
-            .fonts
-            .join()
-            .unwrap_or_else(|_| fonts::font_system(None));
-        (fonts, gpu)
+        (self.fonts.wait(), gpu)
     }
 }
 

@@ -93,6 +93,7 @@ struct App {
     window: Option<Arc<Window>>,
     renderer: Option<Renderer>,
     preload: Option<render::Preload>,
+    first_grid: Option<(usize, usize)>,
     scale: f32,
     workspace: workspace::Workspace<Pane>,
     view: View,
@@ -175,6 +176,7 @@ impl App {
             window: None,
             renderer: None,
             preload: None,
+            first_grid: None,
             scale: 1.0,
             workspace: workspace::Workspace::new(),
             view: View::default(),
@@ -423,9 +425,12 @@ impl App {
 
     fn window_grid(&self) -> (usize, usize) {
         let (Some(renderer), Some(m)) = (&self.renderer, self.metrics()) else {
-            return (80, 24);
+            return self.first_grid.unwrap_or((80, 24));
         };
-        let (width, height) = renderer.size();
+        self.grid_in(renderer.size(), m)
+    }
+
+    fn grid_in(&self, (width, height): (u32, u32), m: Metrics) -> (usize, usize) {
         let layout = view::split_window(
             width,
             height,
@@ -820,15 +825,25 @@ impl ApplicationHandler<AppEvent> for App {
                 .current_monitor()
                 .and_then(|m| m.refresh_rate_millihertz()),
         );
+        let preload = self
+            .preload
+            .take()
+            .unwrap_or_else(|| render::Preload::start(self.settings.font.family.clone()));
+        let (preload, cell) = preload.cell_size(&self.settings.font, self.scale);
+        self.first_grid =
+            Some(self.grid_in((size.width, size.height), Metrics::new(cell, self.scale)));
+        if !self.new_tab() {
+            event_loop.exit();
+            return;
+        }
+        diag::checkpoint("shell spawned");
         let init = Renderer::new(
             window.clone(),
             size.width,
             size.height,
             self.scale,
             self.settings.font.clone(),
-            self.preload
-                .take()
-                .unwrap_or_else(|| render::Preload::start(self.settings.font.family.clone())),
+            preload,
         );
         match pollster::block_on(init) {
             Ok(renderer) => self.renderer = Some(renderer),
@@ -840,11 +855,6 @@ impl ApplicationHandler<AppEvent> for App {
         }
         self.window = Some(window);
         self.track_placement();
-        if !self.new_tab() {
-            event_loop.exit();
-            return;
-        }
-        diag::checkpoint("shell spawned");
         self.relayout();
         self.update_title();
         // The first paint request arrives ~75 ms late.
