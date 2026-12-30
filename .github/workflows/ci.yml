@@ -23,11 +23,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Linux system deps
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev zsh fish
+      - name: macOS shells
+        if: runner.os == 'macOS'
+        run: brew install fish
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Tests
         shell: bash
+        env:
+          ARGUS_TEST_SHELLS: ${{ runner.os == 'Windows' && 'pwsh' || 'bash zsh fish pwsh' }}
         run: |
           set -o pipefail
           cargo test --workspace --no-fail-fast 2>&1 | tee test.txt
