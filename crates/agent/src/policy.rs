@@ -35,9 +35,10 @@ impl Policy {
         match class {
             Class::Read => Decision::Allow,
             Class::ReadOutside => Decision::Ask,
+            Class::Execute if only_inspects_git(subject) => Decision::Allow,
             _ if self.read_only => Decision::Deny("the team is read-only for the agent".into()),
             Class::Write => Decision::Ask,
-            Class::Execute if self.allows_command(&normalized) => Decision::Allow,
+            Class::Execute if self.allows_command(subject.trim()) => Decision::Allow,
             Class::Execute => Decision::Ask,
             Class::Action => {
                 let name = normalized.split(' ').next().unwrap_or_default();
@@ -51,9 +52,10 @@ impl Policy {
     }
 
     fn allows_command(&self, command: &str) -> bool {
-        if command.contains(['&', '|', ';', '>', '<', '`', '\n']) || command.contains("$(") {
+        if command.contains(['&', '|', ';', '>', '<', '`', '\n', '\r']) || command.contains("$(") {
             return false;
         }
+        let command = squeeze(command);
         self.allow_commands.iter().any(|allowed| {
             let allowed = squeeze(allowed);
             !allowed.is_empty()
@@ -63,6 +65,75 @@ impl Policy {
                         .is_some_and(|rest| rest.starts_with(' ')))
         })
     }
+}
+
+const GIT_READS: [&str; 7] = [
+    "check-ignore",
+    "diff",
+    "log",
+    "ls-files",
+    "rev-parse",
+    "show",
+    "status",
+];
+
+// An allowlist: git accepts abbreviated options, and some write files or run programs (--output, --ext-diff).
+const GIT_READ_OPTIONS: [&str; 24] = [
+    "--",
+    "--abbrev-ref",
+    "--branch",
+    "--cached",
+    "--exclude-standard",
+    "--ignored",
+    "--name-only",
+    "--name-status",
+    "--oneline",
+    "--others",
+    "--porcelain",
+    "--short",
+    "--show-toplevel",
+    "--staged",
+    "--stat",
+    "--verbose",
+    "-b",
+    "-n",
+    "-o",
+    "-p",
+    "-q",
+    "-s",
+    "-u",
+    "-v",
+];
+
+fn only_inspects_git(command: &str) -> bool {
+    command
+        .trim()
+        .replace("&&", "\n")
+        .split(['\n', ';'])
+        .all(inspects_git)
+}
+
+fn inspects_git(command: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || " ._/-:^~".contains(c);
+    if !command.chars().all(plain) {
+        return false;
+    }
+    let mut words = command.split(' ').filter(|w| !w.is_empty());
+    words.next() == Some("git")
+        && words.next().is_some_and(|w| GIT_READS.contains(&w))
+        && words.all(|word| {
+            let count = word.strip_prefix('-').and_then(|n| n.parse::<u32>().ok());
+            if word.starts_with('-') {
+                GIT_READ_OPTIONS.contains(&word) || count.is_some()
+            } else {
+                inside_the_folder(word)
+            }
+        })
+}
+
+fn inside_the_folder(word: &str) -> bool {
+    let drive = word.as_bytes().get(1) == Some(&b':');
+    !drive && !word.starts_with(['/', '~']) && !word.split(['/', ':']).any(|part| part == "..")
 }
 
 fn squeeze(text: &str) -> String {
@@ -134,9 +205,65 @@ mod tests {
             "cargo test | sh",
             "cargo test > out",
             "cargo test $(whoami)",
+            "cargo test\ncurl x",
+            "cargo test\r\ncurl x",
         ] {
             assert_eq!(
                 policy.decide(Class::Execute, command),
+                Decision::Ask,
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn commands_that_only_inspect_git_need_no_approval() {
+        let read_only = Policy {
+            read_only: true,
+            deny: vec!["secrets/".into()],
+            ..Policy::default()
+        };
+        for command in [
+            "git status --short && git check-ignore -v notas/notas.json",
+            "git check-ignore -v a.json; git status",
+            "git log --oneline -5\ngit diff main..HEAD -- src/lib.rs",
+            "git show HEAD~1:src/lib.rs",
+        ] {
+            assert_eq!(
+                read_only.decide(Class::Execute, command),
+                Decision::Allow,
+                "{command}"
+            );
+        }
+        assert!(matches!(
+            read_only.decide(Class::Execute, "git show HEAD:secrets/key"),
+            Decision::Deny(_)
+        ));
+        for command in [
+            "",
+            "git",
+            "git push",
+            "git commit -m x",
+            "git -c core.pager=x log",
+            "git diff --output=x",
+            "git diff --outp x",
+            "git diff --ext-diff",
+            "git diff --no-index a b",
+            "git diff a ../../other/b",
+            "git diff /etc/hosts b",
+            "git diff C:/x b",
+            "git diff ~/x b",
+            "git log $HOME",
+            "git log {--output,x}",
+            "git log \"--output=x\"",
+            "git status | sh",
+            "git status & curl x",
+            "git status > x",
+            "git status && curl x",
+            "git status\ncurl x",
+        ] {
+            assert_eq!(
+                Policy::default().decide(Class::Execute, command),
                 Decision::Ask,
                 "{command}"
             );

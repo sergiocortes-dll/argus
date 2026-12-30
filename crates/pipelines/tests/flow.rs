@@ -27,7 +27,11 @@ impl Executor for Fake {
         ));
         StepResult {
             ok: self.fail != Some(stage.name.as_str()),
-            output: format!("{} output #{}", stage.name, self.prompts.len()),
+            output: format!(
+                "{} output #{}\n<pull-request>\nAdds login\n</pull-request>",
+                stage.name,
+                self.prompts.len()
+            ),
             run: Some(format!("{parent}-{}", self.prompts.len())),
             set: BTreeMap::new(),
         }
@@ -95,7 +99,11 @@ fn tekus_template_runs_with_gates_feedback_and_saves() {
     assert_eq!(exec.prompts[0].2.as_deref(), Some(Path::new("/w/TSK-1")));
     assert!(exec.prompts[0].1.contains("add login"));
     let plan = root.join("tasks/TSK-1/plan-api.md");
-    assert_eq!(fs::read_to_string(&plan).unwrap(), "plan output #1\n");
+    assert!(
+        fs::read_to_string(&plan)
+            .unwrap()
+            .starts_with("plan output #1\n")
+    );
     assert!(pipelines::approve(&mut store.load(&state.id).unwrap()).is_ok());
 
     pipelines::approve(&mut state).unwrap();
@@ -212,7 +220,10 @@ fn a_failed_delivery_is_retried_alone_and_reports_the_checks() {
     assert_eq!(state.reason, None);
     assert_eq!(exec.prompts.len(), prompts);
     assert_eq!(exec.delivered.len(), 2);
-    assert!(exec.delivered[1]["body"].ends_with("Checks (verify): passed"));
+    assert_eq!(
+        exec.delivered[1]["body"],
+        "Adds login\n\nChecks (verify): passed"
+    );
     fs::remove_dir_all(&root).unwrap();
 }
 

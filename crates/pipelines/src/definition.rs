@@ -198,13 +198,17 @@ pub fn parse(name: &str, text: &str) -> Result<Pipeline> {
                     .strip_suffix(".output")
                     .or_else(|| var.strip_suffix(".result"))
                     .is_some_and(|stage_name| !known.contains(&var) && !seen.contains(stage_name));
-                if !well_formed || later_stage {
+                let no_agent = var.ends_with(".pr") && !known.contains(&var);
+                if !well_formed || later_stage || no_agent {
                     bail!("{label}: {{{var}}} is not a variable available here");
                 }
             }
         }
         known.insert(format!("{}.output", stage.name));
         known.insert(format!("{}.result", stage.name));
+        if matches!(step, Step::Agent { .. }) {
+            known.insert(format!("{}.pr", stage.name));
+        }
         stages.push(Stage {
             name: stage.name,
             step,
@@ -292,6 +296,10 @@ mod tests {
             ),
             (
                 "description = 'x'\n[[stages]]\nname = 'a'\nprompt = '{b.output}'\n[[stages]]\nname = 'b'\nprompt = 'q'",
+                "not a variable",
+            ),
+            (
+                "description = 'x'\n[[stages]]\nname = 'a'\naction = 'b'\n[[stages]]\nname = 'c'\nprompt = '{a.pr}'",
                 "not a variable",
             ),
             (

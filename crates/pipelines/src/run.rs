@@ -342,6 +342,12 @@ pub fn advance(
             format!("{}.result", stage.name),
             if result.ok { "passed" } else { "failed" }.into(),
         );
+        if matches!(stage.step, Step::Agent { .. }) {
+            state.vars.insert(
+                format!("{}.pr", stage.name),
+                pull_request_text(&result.output),
+            );
+        }
         state.vars.extend(result.set);
         state.next += 1;
         if !result.ok {
@@ -353,6 +359,28 @@ pub fn advance(
         store.save(state)?;
     }
     store.save(state)
+}
+
+fn pull_request_text(output: &str) -> String {
+    let lines: Vec<&str> = output.lines().collect();
+    let marked = lines
+        .iter()
+        .position(|line| line.trim() == "<pull-request>")
+        .map(|open| {
+            let rest = &lines[open + 1..];
+            let close = rest
+                .iter()
+                .position(|line| line.trim() == "</pull-request>")
+                .unwrap_or(rest.len());
+            rest[..close].join("\n")
+        })
+        .unwrap_or_default();
+    let text = if marked.trim().is_empty() {
+        output
+    } else {
+        &marked
+    };
+    text.trim().to_string()
 }
 
 fn run_stage(stage: &Stage, state: &State, exec: &mut dyn Executor) -> Result<Option<StepResult>> {
@@ -402,5 +430,28 @@ fn record(stage: &Stage, run: Option<String>, ok: bool, output: &str) -> Record 
         ok,
         summary,
         at: runs::now_ms(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pull_request_text;
+
+    #[test]
+    fn only_the_marked_text_reaches_the_pull_request() {
+        assert_eq!(
+            pull_request_text(
+                "I did not commit.\n\n<pull-request>\nAdds notes.\n\n- list\n</pull-request>\nDone."
+            ),
+            "Adds notes.\n\n- list"
+        );
+        assert_eq!(pull_request_text("a\n<pull-request>\nAdds x."), "Adds x.");
+        for unmarked in [
+            "Adds x.",
+            "see <pull-request> here",
+            "Adds x.\n<pull-request>\n</pull-request>",
+        ] {
+            assert_eq!(pull_request_text(unmarked), unmarked);
+        }
     }
 }

@@ -163,6 +163,7 @@ struct Parsed<'a> {
     flags: BTreeMap<&'a str, &'a str>,
     force: bool,
     reuse: bool,
+    read_only: bool,
 }
 
 fn parse(args: &[String]) -> Result<Parsed<'_>> {
@@ -171,6 +172,7 @@ fn parse(args: &[String]) -> Result<Parsed<'_>> {
         flags: BTreeMap::new(),
         force: false,
         reuse: false,
+        read_only: false,
     };
     let mut it = args.iter().map(String::as_str);
     while let Some(arg) = it.next() {
@@ -183,6 +185,8 @@ fn parse(args: &[String]) -> Result<Parsed<'_>> {
             parsed.force = true;
         } else if arg == "--reuse" {
             parsed.reuse = true;
+        } else if arg == "--read-only" {
+            parsed.read_only = true;
         } else if VALUED.contains(&arg) {
             let value = it.next().with_context(|| format!("{arg} needs a value"))?;
             parsed.flags.insert(arg, value);
@@ -412,7 +416,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                 root: &root,
                 actions: found,
                 policy: agent::Policy {
-                    read_only: rules.read_only,
+                    read_only: rules.read_only || p.read_only,
                     deny: rules.deny,
                     allow_commands: rules.allow_commands,
                     allow_actions: rules.allow_actions,

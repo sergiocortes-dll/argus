@@ -29,6 +29,9 @@ pub(crate) fn spec(
     if let Some(parent) = parent {
         args.extend(["--parent".to_string(), parent.to_string()]);
     }
+    if policy.read_only {
+        args.push("--read-only".to_string());
+    }
     Some(engines::McpServer {
         command: exe.to_string_lossy().into_owned(),
         args,

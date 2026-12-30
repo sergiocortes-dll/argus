@@ -115,7 +115,7 @@ Defaults on Windows and Linux. On macOS most use `Cmd` instead of `Ctrl+Shift`. 
 ## Security
 
 - Git tokens and API keys stay in the operating system's credential store, never in the team folder.
-- Agents run on your machine with your user's permissions. The team policy limits them, but it is not a sandbox: read the plan and the changes before you approve.
+- Agents run on your machine with your user's permissions. The team policy limits them, but it is not a sandbox: read the plan and the changes before you approve. Commands that only inspect git (`git status`, `git diff`, `git log`…) run without asking, unless a `deny` rule matches.
 
 ## Development
 
