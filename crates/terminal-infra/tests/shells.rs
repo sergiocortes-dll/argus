@@ -115,6 +115,8 @@ fn check_posix_like(shell: &str, args: &[&str], rc: &str, show_user_config: &str
     }
     let command = command
         .env("HOME", dir.to_string_lossy())
+        // Ubuntu's own zshrc asks about folder permissions on CI machines.
+        .env("skip_global_compinit", "1")
         .env("XDG_CONFIG_HOME", dir.join(".config").to_string_lossy())
         .cwd(&dir)
         .with_integration(&dir);
