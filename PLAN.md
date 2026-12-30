@@ -237,6 +237,9 @@ Goal: the developer plans and sends one instruction; agents do the rest inside t
 - F13-7 ✅ Emoji and fallback glyphs locked to the grid.
 - F13-8 ✅ Shell integration tested in PowerShell 7, zsh and fish.
 
+### Phase 14 — after v0.3.0
+- F14-1 ✅ The agent writes the title of the commit, the pull request and its comment.
+
 ### Later
 MCP client (`rmcp`), AI autocomplete, shareable themes, GitLab / Azure DevOps adapters.
 

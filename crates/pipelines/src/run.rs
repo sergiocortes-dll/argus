@@ -424,10 +424,12 @@ pub fn advance(
             if result.ok { "passed" } else { "failed" }.into(),
         );
         if matches!(stage.step, Step::Agent { .. }) {
-            state.vars.insert(
-                format!("{}.pr", stage.name),
-                pull_request_text(&result.output),
-            );
+            let (title, text) = pull_request(&result.output);
+            let title = title.or_else(|| state.vars.get("instruction").cloned());
+            state
+                .vars
+                .insert(format!("{}.title", stage.name), title.unwrap_or_default());
+            state.vars.insert(format!("{}.pr", stage.name), text);
         }
         state.vars.extend(result.set);
         state.next += 1;
@@ -463,7 +465,7 @@ fn fixer(pipeline: &Pipeline, check: &Stage) -> Option<usize> {
     pipeline.stages.iter().position(|s| &s.name == target)
 }
 
-fn pull_request_text(output: &str) -> String {
+fn pull_request(output: &str) -> (Option<String>, String) {
     let lines: Vec<&str> = output.lines().collect();
     let marked = lines
         .iter()
@@ -477,12 +479,16 @@ fn pull_request_text(output: &str) -> String {
             rest[..close].join("\n")
         })
         .unwrap_or_default();
-    let text = if marked.trim().is_empty() {
-        output
-    } else {
-        &marked
-    };
-    text.trim().to_string()
+    let marked = marked.trim();
+    if marked.is_empty() {
+        return (None, output.trim().to_string());
+    }
+    let (first, rest) = marked.split_once('\n').unwrap_or((marked, ""));
+    match first.trim().strip_prefix("Title:").map(str::trim) {
+        Some("") => (None, rest.trim().to_string()),
+        Some(title) => (Some(title.to_string()), rest.trim().to_string()),
+        None => (None, marked.to_string()),
+    }
 }
 
 fn run_stage(stage: &Stage, state: &State, exec: &mut dyn Executor) -> Result<Option<StepResult>> {
@@ -541,7 +547,33 @@ fn record(stage: &Stage, run: Option<String>, ok: bool, output: &str) -> Record 
 
 #[cfg(test)]
 mod tests {
-    use super::pull_request_text;
+    use super::pull_request;
+
+    fn pull_request_text(output: &str) -> String {
+        let (title, text) = pull_request(output);
+        assert_eq!(title, None);
+        text
+    }
+
+    #[test]
+    fn the_title_is_the_first_marked_line() {
+        let marked =
+            |text: &str| pull_request(&format!("x\n<pull-request>\n{text}\n</pull-request>"));
+        assert_eq!(
+            marked("\nTitle: Add notes \n\nAdds a list.\nTitle: no"),
+            (Some("Add notes".into()), "Adds a list.\nTitle: no".into())
+        );
+        assert_eq!(
+            marked("Title: Add notes"),
+            (Some("Add notes".into()), String::new())
+        );
+        assert_eq!(marked("Title:\nAdds."), (None, "Adds.".into()));
+        assert_eq!(
+            marked("Adds.\nTitle: no"),
+            (None, "Adds.\nTitle: no".into())
+        );
+        assert_eq!(pull_request("Title: loose").0, None);
+    }
 
     #[test]
     fn only_the_marked_text_reaches_the_pull_request() {

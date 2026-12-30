@@ -42,7 +42,8 @@ Plan:
 Argus runs the team's checks after you and adds their result to the pull request. End your reply with the pull request text between these two lines:
 <pull-request>
 </pull-request>
-Between them write only what a reader of the pull request needs: what the whole change does, the choices worth knowing and its known limits. Leave out test results and notes about this session, such as what you could not run; those go before the first line."""
+The first line between them is `Title: ` and one line of at most 60 characters that says what the uncommitted changes do, in the style of the repository's recent commits; it becomes the title of the commit and of the pull request. Leave the ticket id out: Argus adds it.
+After it write only what a reader of the pull request needs: what the whole change does, the choices worth knowing and its known limits. Leave out test results and notes about this session, such as what you could not run; those go before the first line."""
 
 [[stages]]
 name = "verify"
@@ -73,5 +74,5 @@ back = "implement"
 [[stages]]
 name = "deliver"
 action = "deliver"
-inputs = { dir = "{worktree}", title = "{task}: {instruction}", body = "{implement.pr}\n\nChecks (verify): {verify.result?}\n\n{issue_url?}" }
+inputs = { dir = "{worktree}", title = "{task}: {implement.title}", body = "{implement.pr}\n\nChecks (verify): {verify.result?}\n\n{issue_url?}" }
 optional = true

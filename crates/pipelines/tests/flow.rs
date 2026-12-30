@@ -29,7 +29,7 @@ impl Executor for Fake {
         StepResult {
             ok: self.fail != Some(stage.name.as_str()),
             output: format!(
-                "{} output #{}\n<pull-request>\nAdds login\n</pull-request>",
+                "{} output #{}\n<pull-request>\nTitle: Add the login\n\nAdds login\n</pull-request>",
                 stage.name,
                 self.prompts.len()
             ),
@@ -242,6 +242,7 @@ fn a_failed_delivery_is_retried_alone_and_reports_the_checks() {
         exec.delivered[1]["body"].trim(),
         "Adds login\n\nChecks (verify): passed"
     );
+    assert_eq!(exec.delivered[1]["title"], "Add the login");
     fs::remove_dir_all(&root).unwrap();
 }
 
