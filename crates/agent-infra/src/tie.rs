@@ -66,7 +66,7 @@ impl Tie {
         use std::os::unix::process::CommandExt;
         use std::process::{Command, Stdio};
         Command::new("sh")
-            .args(["-c", "read -r _ || kill -KILL -- \"-$1\"", "argus-tie"])
+            .args(["-c", "read -r _ || kill -s KILL -- \"-$1\"", "argus-tie"])
             .arg(child.id().to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
