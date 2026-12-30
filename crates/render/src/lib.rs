@@ -113,7 +113,7 @@ impl Preload {
 
 async fn headless_gpu() -> Option<Gpu> {
     let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
-    desc.backends = wgpu::Backends::from_env().unwrap_or(native_backend());
+    desc.backends = backends();
     let instance = wgpu::Instance::new(desc);
     diag::checkpoint("instance");
     let adapter = instance
@@ -193,7 +193,7 @@ impl Renderer {
         let (surface, adapter, device, queue) = match preloaded {
             Some(gpu) => gpu,
             None => {
-                let preferred = wgpu::Backends::from_env().unwrap_or(native_backend());
+                let preferred = backends();
                 let (surface, adapter) = match init_gpu(window.clone(), preferred).await {
                     Ok(gpu) => gpu,
                     Err(e) => {
@@ -421,6 +421,15 @@ impl Renderer {
         }
         Ok(encoder)
     }
+}
+
+// Not WGPU_BACKEND: Warp exports it to its shells, and a second backend adds ~200 ms to startup.
+fn backends() -> wgpu::Backends {
+    std::env::var("ARGUS_GPU_BACKEND")
+        .map(|names| wgpu::Backends::from_comma_list(&names))
+        .ok()
+        .filter(|backends| !backends.is_empty())
+        .unwrap_or(native_backend())
 }
 
 // Initializing every backend loads unused drivers (e.g. OpenGL on Windows).
