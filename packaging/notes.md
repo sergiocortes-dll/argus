@@ -17,6 +17,7 @@
 
 ## Fixed
 
+- Command blocks now work with the old bash that macOS ships (3.2).
 - Spaces typed in the panels were lost, so an instruction given in the Pipelines panel reached the agent without them.
 
 Existing teams keep their own pipeline files. To get the new texts, delete `pipelines/generic.toml` (or `tekus.toml`) in the team folder, if you have not edited it, and run `argus pipeline init generic` (or `tekus`).
