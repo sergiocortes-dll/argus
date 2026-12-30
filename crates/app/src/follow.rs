@@ -217,6 +217,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("argus-follow-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         save(&root, "running", 0);
+        let claim = pipelines::RunStore::new(&root).claim("p1").unwrap();
         let store = runs::RunStore::new(&root);
         let mut first = store.start("a", "fake", "C:/x", Some("p1")).unwrap();
         let mut watcher = Watcher::new(&root, Target::Pipeline("p1".into()));
@@ -245,6 +246,10 @@ mod tests {
         );
         assert!(matches!(&watcher.step()[..], [FollowMsg::Entries(e)] if e.len() == 2));
 
+        drop(claim);
+        assert!(
+            matches!(&watcher.step()[..], [FollowMsg::End(end)] if end.contains("interrupted"))
+        );
         save(&root, "waiting", 1);
         assert_eq!(
             watcher.step(),

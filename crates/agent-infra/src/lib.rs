@@ -1,5 +1,6 @@
 mod command;
 mod files;
+mod tie;
 
 use std::path::PathBuf;
 use std::sync::Arc;

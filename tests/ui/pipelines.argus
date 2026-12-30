@@ -94,7 +94,7 @@ key enter
 type now
 key enter
 wait-for second failed
-expect ↻ retry from the stage that failed
+expect ↻ retry from the stage that stopped
 shot failed
 key escape
 type Set-Content fixed.txt yes
@@ -102,7 +102,7 @@ key enter
 wait-blocks 11
 key ctrl+shift+p
 key enter
-expect retry from the stage that failed
+expect retry from the stage that stopped
 key enter
 wait-for · mend · done
 expect ✓ first
@@ -119,3 +119,13 @@ key enter
 wait-for failed: git sign-in: team acme
 expect-not ✓ first
 shot not-ready
+key escape
+type $run = (Get-ChildItem pipelines/runs/*.json | Sort-Object Name)[-1]; (Get-Content $run -Raw).Replace('"status": "failed"', '"status": "running"') | Set-Content $run
+key enter
+wait-blocks 13
+key ctrl+shift+p
+expect failed   ship
+key enter
+expect failed: interrupted: Argus closed
+expect retry from the stage that stopped
+shot interrupted

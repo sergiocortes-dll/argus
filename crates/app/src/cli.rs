@@ -504,7 +504,8 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
             let mut given = given;
             crate::pipeline::resolve_folders(&root, &store.load(&name)?, &definition, &mut given);
             let runs = pipelines::RunStore::new(&root);
-            let mut state = pipelines::start(&runs, &definition, &root, &instruction, &given)?;
+            let (mut state, claim) =
+                pipelines::start(&runs, &definition, &root, &instruction, &given)?;
             state.vars.extend(extra);
             runs.save(&state)?;
             println!("pipeline run {}", state.id);
@@ -517,14 +518,14 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                 root: &root,
                 interactive: std::io::IsTerminal::is_terminal(&std::io::stdin()),
             };
-            crate::pipeline::drive(&runs, &definition, &mut state, &mut exec)?;
+            crate::pipeline::drive(&runs, &definition, &mut state, &mut exec, claim)?;
             crate::pipeline::report(&definition, &state)?;
         }
         ["pipeline", verb @ ("approve" | "reject" | "retry"), id, ..] => {
             let name = team()?;
             let root = store.root(&name)?.context("team has no root")?;
             let runs = pipelines::RunStore::new(&root);
-            let mut state = runs.load(id)?;
+            let (mut state, claim) = runs.take(id)?;
             let definition = pipelines::find(&root, &state.pipeline)?;
             match verb {
                 "approve" => pipelines::approve(&mut state)?,
@@ -547,14 +548,14 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                 root: &root,
                 interactive: std::io::IsTerminal::is_terminal(&std::io::stdin()),
             };
-            crate::pipeline::drive(&runs, &definition, &mut state, &mut exec)?;
+            crate::pipeline::drive(&runs, &definition, &mut state, &mut exec, claim)?;
             crate::pipeline::report(&definition, &state)?;
         }
         ["pipeline", "review", id] => {
             let name = team()?;
             let root = store.root(&name)?.context("team has no root")?;
             let runs = pipelines::RunStore::new(&root);
-            let mut state = runs.load(id)?;
+            let (mut state, claim) = runs.take(id)?;
             let definition = pipelines::find(&root, &state.pipeline)?;
             let Some((count, target)) =
                 crate::pipeline::reopen_with_review(env, &name, &definition, &mut state)?
@@ -573,7 +574,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                 root: &root,
                 interactive: std::io::IsTerminal::is_terminal(&std::io::stdin()),
             };
-            crate::pipeline::drive(&runs, &definition, &mut state, &mut exec)?;
+            crate::pipeline::drive(&runs, &definition, &mut state, &mut exec, claim)?;
             crate::pipeline::report(&definition, &state)?;
         }
         ["pipeline", "status"] => {

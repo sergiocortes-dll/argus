@@ -90,7 +90,8 @@ fn tekus_template_runs_with_gates_feedback_and_saves() {
         ("repo".to_string(), "api".to_string()),
     ]);
     assert!(pipelines::start(&store, &pipeline, &root, "x", &BTreeMap::new()).is_err());
-    let mut state = pipelines::start(&store, &pipeline, &root, "add login", &given).unwrap();
+    let (mut state, _claim) =
+        pipelines::start(&store, &pipeline, &root, "add login", &given).unwrap();
     let mut exec = Fake::default();
 
     pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
@@ -159,7 +160,8 @@ fn a_failed_stage_stops_and_a_bare_reject_ends_the_run() {
     let store = RunStore::new(&root);
     let given = BTreeMap::from([("workdir".to_string(), root.to_string_lossy().into_owned())]);
 
-    let mut state = pipelines::start(&store, &pipeline, &root, "fix bug", &given).unwrap();
+    let (mut state, _claim) =
+        pipelines::start(&store, &pipeline, &root, "fix bug", &given).unwrap();
     let mut exec = Fake {
         fail: Some("plan"),
         ..Fake::default()
@@ -168,7 +170,8 @@ fn a_failed_stage_stops_and_a_bare_reject_ends_the_run() {
     assert_eq!(state.status, Status::Failed);
     assert_eq!(state.reason.as_deref(), Some("plan failed"));
 
-    let mut state = pipelines::start(&store, &pipeline, &root, "fix bug", &given).unwrap();
+    let (mut state, _claim) =
+        pipelines::start(&store, &pipeline, &root, "fix bug", &given).unwrap();
     let mut exec = Fake::default();
     pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
     pipelines::reject(&mut state, &pipeline, None).unwrap();
@@ -177,7 +180,14 @@ fn a_failed_stage_stops_and_a_bare_reject_ends_the_run() {
     fs::remove_dir_all(&root).unwrap();
 }
 
-fn generic(name: &str) -> (PathBuf, pipelines::Pipeline, RunStore, pipelines::State) {
+type Started = (
+    PathBuf,
+    pipelines::Pipeline,
+    RunStore,
+    (pipelines::State, pipelines::Claim),
+);
+
+fn generic(name: &str) -> Started {
     let root = team(name);
     let (_, text) = pipelines::TEMPLATES
         .iter()
@@ -194,7 +204,7 @@ fn generic(name: &str) -> (PathBuf, pipelines::Pipeline, RunStore, pipelines::St
 
 #[test]
 fn a_failed_delivery_is_retried_alone_and_reports_the_checks() {
-    let (root, pipeline, store, mut state) = generic("retry");
+    let (root, pipeline, store, (mut state, _claim)) = generic("retry");
     let mut exec = Fake {
         fail: Some("deliver"),
         verify: Some(true),
@@ -229,7 +239,7 @@ fn a_failed_delivery_is_retried_alone_and_reports_the_checks() {
 
 #[test]
 fn a_retried_gated_stage_keeps_its_feedback() {
-    let (root, pipeline, store, mut state) = generic("retry-feedback");
+    let (root, pipeline, store, (mut state, _claim)) = generic("retry-feedback");
     let mut exec = Fake::default();
     pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
     pipelines::reject(&mut state, &pipeline, Some("name the files")).unwrap();
@@ -252,7 +262,7 @@ fn a_retried_gated_stage_keeps_its_feedback() {
 
 #[test]
 fn a_run_stopped_before_any_stage_retries_where_it_was() {
-    let (root, pipeline, _, mut state) = generic("retry-start");
+    let (root, pipeline, _, (mut state, _claim)) = generic("retry-start");
     state.status = Status::Failed;
     state.reason = Some("the git provider is not ready".into());
     assert_eq!(pipelines::retry(&mut state, &pipeline).unwrap(), "plan");
@@ -276,5 +286,36 @@ fn folder_inputs_must_exist() {
     assert!(format!("{error:#}").contains("is not a folder"));
     let real = BTreeMap::from([("workdir".to_string(), root.to_string_lossy().into_owned())]);
     assert!(pipelines::start(&store, &pipeline, &root, "x", &real).is_ok());
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_run_whose_argus_died_is_retried_from_the_stage_it_was_on() {
+    let (root, pipeline, store, (mut state, claim)) = generic("interrupted");
+    let mut exec = Fake::default();
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    pipelines::reject(&mut state, &pipeline, Some("name the files")).unwrap();
+    store.save(&state).unwrap();
+    assert_eq!(store.load(&state.id).unwrap().status, Status::Running);
+    assert_eq!(store.list()[0].status, Status::Running);
+    let busy = store.take(&state.id).unwrap_err();
+    assert!(busy.to_string().contains("being worked on"));
+
+    drop(claim);
+    let seen = store.load(&state.id).unwrap();
+    assert_eq!(seen.status, Status::Failed);
+    assert!(seen.reason.unwrap().contains("interrupted"));
+    let (mut state, _claim) = store.take(&state.id).unwrap();
+    assert_eq!(state.status, Status::Failed);
+    assert_eq!(pipelines::retry(&mut state, &pipeline).unwrap(), "plan");
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    assert!(exec.prompts.last().unwrap().1.contains("name the files"));
+    assert_eq!(state.status, Status::Waiting);
+
+    state.status = Status::Failed;
+    state.next = pipeline.stages.len();
+    assert_eq!(pipelines::retry(&mut state, &pipeline).unwrap(), "the end");
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    assert_eq!(state.status, Status::Done);
     fs::remove_dir_all(&root).unwrap();
 }

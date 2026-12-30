@@ -73,6 +73,18 @@ pub trait Executor {
     ) -> Option<StepResult>;
 }
 
+#[derive(Debug)]
+pub struct Claim(#[allow(dead_code)] runs::Lock);
+
+const INTERRUPTED: &str = "interrupted: Argus closed before the stage finished";
+
+fn interrupt(state: &mut State) {
+    if state.status == Status::Running {
+        state.status = Status::Failed;
+        state.reason = Some(INTERRUPTED.into());
+    }
+}
+
 pub struct RunStore {
     dir: PathBuf,
 }
@@ -91,7 +103,41 @@ impl RunStore {
         Ok(self.dir.join(format!("{id}.json")))
     }
 
+    fn lock_path(&self, id: &str) -> Result<PathBuf> {
+        Ok(self.path(id)?.with_extension("lock"))
+    }
+
+    pub fn claim(&self, id: &str) -> Result<Claim> {
+        fs::create_dir_all(&self.dir)?;
+        let path = self.lock_path(id)?;
+        for _ in 0..10 {
+            if let Some(lock) = runs::Lock::take(&path)? {
+                return Ok(Claim(lock));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        bail!("pipeline run {id} is being worked on right now")
+    }
+
+    pub fn take(&self, id: &str) -> Result<(State, Claim)> {
+        self.read(id)?;
+        let claim = self.claim(id)?;
+        let mut state = self.read(id)?;
+        interrupt(&mut state);
+        Ok((state, claim))
+    }
+
     pub fn load(&self, id: &str) -> Result<State> {
+        let state = self.read(id)?;
+        if state.status != Status::Running || runs::Lock::held(&self.lock_path(id)?) {
+            return Ok(state);
+        }
+        let mut state = self.read(id)?;
+        interrupt(&mut state);
+        Ok(state)
+    }
+
+    fn read(&self, id: &str) -> Result<State> {
         let path = self.path(id)?;
         let text = fs::read_to_string(&path).with_context(|| format!("no pipeline run {id:?}"))?;
         serde_json::from_str(&text).with_context(|| format!("{} is damaged", path.display()))
@@ -111,8 +157,9 @@ impl RunStore {
             .into_iter()
             .flatten()
             .filter_map(|e| e.ok())
-            .filter_map(|e| fs::read_to_string(e.path()).ok())
-            .filter_map(|text| serde_json::from_str(&text).ok())
+            .map(|e| e.path())
+            .filter(|path| path.extension().is_some_and(|e| e == "json"))
+            .filter_map(|path| self.load(path.file_stem()?.to_str()?).ok())
             .collect();
         states.sort_by(|a, b| b.id.cmp(&a.id));
         states
@@ -137,7 +184,7 @@ pub fn start(
     team_root: &Path,
     instruction: &str,
     given: &BTreeMap<String, String>,
-) -> Result<State> {
+) -> Result<(State, Claim)> {
     let mut vars = BTreeMap::new();
     for key in given.keys() {
         if !pipeline.inputs.iter().any(|i| &i.name == key) {
@@ -179,8 +226,9 @@ pub fn start(
         reason: None,
         history: Vec::new(),
     };
+    let claim = store.claim(&state.id)?;
     store.save(&state)?;
-    Ok(state)
+    Ok((state, claim))
 }
 
 pub fn approve(state: &mut State) -> Result<()> {
@@ -243,13 +291,12 @@ pub fn retry(state: &mut State, pipeline: &Pipeline) -> Result<String> {
             .position(|s| s.name == failed.stage)
             .with_context(|| format!("the pipeline no longer has a stage {}", failed.stage))?;
     }
-    let stage = pipeline
-        .stages
-        .get(state.next)
-        .context("the pipeline has no stage left to run")?;
     state.status = Status::Running;
     state.reason = None;
-    Ok(stage.name.clone())
+    Ok(pipeline
+        .stages
+        .get(state.next)
+        .map_or_else(|| "the end".into(), |stage| stage.name.clone()))
 }
 
 pub fn reopen(state: &mut State, pipeline: &Pipeline, feedback: &str) -> Result<String> {

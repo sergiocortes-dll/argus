@@ -17,7 +17,9 @@ pub(crate) enum Job {
     Cloned(Result<(String, String), String>),
     Action(String, Result<crate::trace::ActionRun, String>),
     Pipeline(Box<Result<(pipelines::Pipeline, pipelines::State), String>>),
-    PipelineReopened(Box<Result<(pipelines::Pipeline, pipelines::State), String>>),
+    PipelineReopened(
+        Box<Result<(pipelines::Pipeline, pipelines::State, pipelines::Claim), String>>,
+    ),
 }
 
 fn flatten<T>(result: Result<T>) -> Result<T, String> {

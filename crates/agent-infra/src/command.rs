@@ -9,6 +9,7 @@ use llm::{Cancel, ToolSpec};
 use serde_json::{Value, json};
 
 use crate::files::Workspace;
+use crate::tie::Tie;
 
 const DEFAULT_TIMEOUT: u64 = 120;
 const MAX_TIMEOUT: u64 = 1800;
@@ -98,6 +99,7 @@ pub fn run_process(mut cmd: Command, timeout: Duration, cancel: &Cancel) -> Resu
     let mut child = cmd
         .spawn()
         .map_err(|error| format!("cannot start the shell: {error}"))?;
+    let _tie = Tie::new(&child);
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());
     let started = Instant::now();
@@ -166,6 +168,7 @@ pub fn stream_process(
     let mut child = cmd
         .spawn()
         .map_err(|error| format!("cannot start {:?}: {error}", cmd.get_program()))?;
+    let _tie = Tie::new(&child);
     if let Some(mut stdin) = child.stdin.take() {
         let input = input.to_string();
         thread::spawn(move || {

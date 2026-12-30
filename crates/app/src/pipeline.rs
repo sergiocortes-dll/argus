@@ -349,6 +349,7 @@ pub(crate) fn drive(
     pipeline: &Pipeline,
     state: &mut State,
     exec: &mut Exec,
+    _claim: pipelines::Claim,
 ) -> Result<()> {
     let team = teams_domain::TeamName::new(exec.team)?;
     if state.status == Status::Running

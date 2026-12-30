@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use pipelines::{Pipeline, State, Status};
+use pipelines::{Claim, Pipeline, State, Status};
 
 use crate::App;
 use crate::panel::{Ask, Entry, Panel, Pick};
@@ -91,7 +91,7 @@ impl App {
         }
         if state.status == Status::Failed {
             panel.entries.push(entry(
-                " ↻ retry from the stage that failed".into(),
+                " ↻ retry from the stage that stopped".into(),
                 Pick::PipelineRetry(state.id.clone()),
             ));
         }
@@ -198,7 +198,7 @@ impl App {
                 }
                 let runs = pipelines::RunStore::new(&root);
                 match pipelines::start(&runs, &pipeline, &root, &text, &given) {
-                    Ok(state) => self.advance_pipeline(pipeline, state),
+                    Ok((state, claim)) => self.advance_pipeline(pipeline, state, claim),
                     Err(error) => self.panel_error(format!("{error:#}")),
                 }
             }
@@ -228,14 +228,14 @@ impl App {
             Err(error) => return self.panel_error(error),
         };
         let runs = pipelines::RunStore::new(&root);
-        let decided = runs.load(id).and_then(|mut state| {
+        let decided = runs.take(id).and_then(|(mut state, claim)| {
             let pipeline = pipelines::find(&root, &state.pipeline)?;
             decide(&mut state, &pipeline)?;
             runs.save(&state)?;
-            Ok((pipeline, state))
+            Ok((pipeline, state, claim))
         });
         match decided {
-            Ok((pipeline, state)) => self.advance_pipeline(pipeline, state),
+            Ok((pipeline, state, claim)) => self.advance_pipeline(pipeline, state, claim),
             Err(error) => self.panel_error(format!("{error:#}")),
         }
     }
@@ -254,7 +254,7 @@ impl App {
         self.spawn_job(move |env, _| {
             let runs = pipelines::RunStore::new(&root);
             let result = (|| {
-                let mut state = runs.load(&id)?;
+                let (mut state, claim) = runs.take(&id)?;
                 let pipeline = pipelines::find(&root, &state.pipeline)?;
                 let name = teams_domain::TeamName::new(&team)?;
                 let reopened =
@@ -263,7 +263,7 @@ impl App {
                     anyhow::bail!("the pull request has no open review comments");
                 }
                 runs.save(&state)?;
-                Ok((pipeline, state))
+                Ok((pipeline, state, claim))
             })()
             .map_err(|e: anyhow::Error| format!("{e:#}"));
             Job::PipelineReopened(Box::new(result))
@@ -280,7 +280,7 @@ impl App {
         self.pacer.mark_dirty();
     }
 
-    fn advance_pipeline(&mut self, pipeline: Pipeline, mut state: State) {
+    fn advance_pipeline(&mut self, pipeline: Pipeline, mut state: State, claim: Claim) {
         let (root, team) = match self.pipeline_team() {
             Ok(found) => found,
             Err(error) => return self.panel_error(error),
@@ -299,16 +299,16 @@ impl App {
                 root: &root,
                 interactive: false,
             };
-            let result = crate::pipeline::drive(&runs, &pipeline, &mut state, &mut exec)
+            let result = crate::pipeline::drive(&runs, &pipeline, &mut state, &mut exec, claim)
                 .map(|()| (pipeline, state))
                 .map_err(|e| format!("{e:#}"));
             Job::Pipeline(Box::new(result))
         });
     }
 
-    pub(crate) fn pipeline_reopened(&mut self, result: Result<(Pipeline, State), String>) {
+    pub(crate) fn pipeline_reopened(&mut self, result: Result<(Pipeline, State, Claim), String>) {
         match result {
-            Ok((pipeline, state)) => self.advance_pipeline(pipeline, state),
+            Ok((pipeline, state, claim)) => self.advance_pipeline(pipeline, state, claim),
             Err(error) => {
                 if let Some(panel) = &mut self.panel {
                     panel.note = None;

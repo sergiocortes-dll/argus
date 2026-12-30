@@ -6,10 +6,12 @@ use anyhow::{Context, Result, bail};
 
 use crate::clock::{now_ms, utc};
 use crate::event::{Entry, Event, Outcome, Summary};
+use crate::lock::Lock;
 
 pub const RUNS_DIR: &str = "runs";
 const EVENTS: &str = "events.jsonl";
 const SUMMARY: &str = "run.json";
+const LOCK: &str = ".lock";
 const MAX_TEXT: usize = 20_000;
 
 pub struct RunStore {
@@ -46,7 +48,9 @@ impl RunStore {
             .append(true)
             .open(dir.join(EVENTS))
             .with_context(|| format!("create {}", dir.join(EVENTS).display()))?;
+        let lock = Lock::take(&dir.join(LOCK))?;
         let mut recorder = Recorder {
+            _lock: lock,
             dir,
             file,
             seq: 0,
@@ -90,7 +94,7 @@ impl RunStore {
         let text = fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
         let mut summary: Summary =
             serde_json::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
-        if summary.outcome == Outcome::Running && !self.run_dir(id)?.join(".lock").exists() {
+        if summary.outcome == Outcome::Running && !Lock::held(&self.run_dir(id)?.join(LOCK)) {
             summary.outcome = Outcome::Interrupted;
         }
         Ok(summary)
@@ -130,6 +134,7 @@ impl RunStore {
 }
 
 pub struct Recorder {
+    _lock: Option<Lock>,
     dir: PathBuf,
     file: File,
     seq: u64,
@@ -213,15 +218,11 @@ impl Recorder {
             outcome,
             reason: reason.to_string(),
         })?;
-        let _ = fs::remove_file(self.dir.join(".lock"));
+        let _ = fs::remove_file(self.dir.join(LOCK));
         Ok(self.summary.clone())
     }
 
     fn write_summary(&self) -> Result<()> {
-        let lock = self.dir.join(".lock");
-        if self.summary.outcome == Outcome::Running && !lock.exists() {
-            fs::write(&lock, b"")?;
-        }
         let tmp = self.dir.join("run.json.tmp");
         fs::write(&tmp, serde_json::to_vec_pretty(&self.summary)?)?;
         fs::rename(&tmp, self.dir.join(SUMMARY))?;
@@ -232,7 +233,7 @@ impl Recorder {
 impl Drop for Recorder {
     fn drop(&mut self) {
         if self.summary.outcome == Outcome::Running {
-            let _ = fs::remove_file(self.dir.join(".lock"));
+            let _ = fs::remove_file(self.dir.join(LOCK));
         }
     }
 }
