@@ -40,6 +40,7 @@ pub(crate) enum Pick {
     Action(String),
     Pipeline(String),
     PipelineStart(String),
+    PipelineWatch(String),
     PipelineApprove(String),
     PipelineReject(String),
     PipelineReview(String),
@@ -180,9 +181,11 @@ impl App {
                 }
             }
             Key::Named(NamedKey::Escape) => self.panel = None,
-            Key::Named(NamedKey::Enter) if panel.job.is_some() => {}
             Key::Named(NamedKey::Enter) => {
-                if let Some((_, pick)) = panel.visible().into_iter().nth(panel.selected) {
+                let busy = panel.job.is_some();
+                if let Some((_, pick)) = panel.visible().into_iter().nth(panel.selected)
+                    && (!busy || matches!(pick, Pick::PipelineWatch(_) | Pick::Run(_)))
+                {
                     self.pick(pick);
                 }
             }

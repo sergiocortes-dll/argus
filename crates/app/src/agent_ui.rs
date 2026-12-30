@@ -19,6 +19,7 @@ use terminal_infra::{BlockPart, Key, NamedKey};
 use winit::event_loop::EventLoopProxy;
 
 use crate::config::{Profile, ProviderKind};
+use crate::follow::{Follow, FollowMsg};
 use crate::shortcuts::Action;
 use crate::trace::Trace;
 use crate::view::{ACTIVE_FG, TAB_BG, TAB_FG, cell};
@@ -92,6 +93,7 @@ pub(crate) struct AgentView {
     usage: Usage,
     focus: Option<RecentBlock>,
     run: Option<String>,
+    follow: Option<Follow>,
 }
 
 struct UiApprover {
@@ -137,71 +139,104 @@ impl AgentView {
             format!("run {id} · replay; Enter starts a new conversation"),
         );
         for entry in entries {
-            match &entry.event {
-                runs::Event::Started { .. } => {}
-                runs::Event::Message { role, text } => {
-                    let kind = match role {
-                        runs::Role::User => Kind::User,
-                        runs::Role::Assistant => Kind::Answer,
-                        runs::Role::Thinking => Kind::Thinking,
-                    };
-                    view.push(kind, text.clone());
-                }
-                runs::Event::Tool { tool, subject } => {
-                    view.event(AgentEvent::Running {
-                        tool: tool.clone(),
-                        subject: subject.clone(),
-                    });
-                }
-                runs::Event::ToolDone { tool, ok, output } => view.event(AgentEvent::Finished {
-                    tool: tool.clone(),
-                    ok: *ok,
-                    output: output.clone(),
-                }),
-                runs::Event::Action {
-                    name, ok, output, ..
-                } => {
-                    view.event(AgentEvent::Running {
-                        tool: format!("action {name}"),
-                        subject: String::new(),
-                    });
-                    view.event(AgentEvent::Finished {
-                        tool: name.clone(),
-                        ok: *ok,
-                        output: output.clone(),
-                    });
-                }
-                runs::Event::Approval {
-                    tool,
-                    subject,
-                    decision,
-                } => {
-                    let word = format!("{decision:?}").to_lowercase();
-                    view.push(Kind::Note, format!("  {word}: {tool} {subject}"));
-                }
-                runs::Event::Usage {
-                    input,
-                    output,
-                    cache_read,
-                    cache_write,
-                } => view.usage.add(Usage {
-                    input: *input,
-                    output: *output,
-                    cache_read: *cache_read,
-                    cache_write: *cache_write,
-                }),
-                runs::Event::Finished { outcome, reason } => {
-                    let outcome = format!("{outcome:?}").to_lowercase();
-                    let text = if reason.is_empty() {
-                        format!("finished: {outcome}")
-                    } else {
-                        format!("finished: {outcome}: {reason}")
-                    };
-                    view.push(Kind::Note, text);
-                }
-            }
+            view.recorded(&entry.event);
         }
         view
+    }
+
+    pub(crate) fn following(follow: Follow, title: String) -> Self {
+        let mut view = Self {
+            open: true,
+            follow: Some(follow),
+            ..Self::default()
+        };
+        view.push(Kind::Note, title);
+        view
+    }
+
+    pub(crate) fn followed(&mut self, id: u64, message: FollowMsg) -> bool {
+        if self.follow.as_ref().map(|follow| follow.id) != Some(id) {
+            return false;
+        }
+        match message {
+            FollowMsg::Stage(title) => self.push(Kind::Note, title),
+            FollowMsg::Entries(entries) => {
+                for entry in &entries {
+                    self.recorded(&entry.event);
+                }
+            }
+            FollowMsg::End(text) => {
+                self.follow = None;
+                self.push(Kind::Note, text);
+            }
+        }
+        true
+    }
+
+    fn recorded(&mut self, event: &runs::Event) {
+        match event {
+            runs::Event::Started { .. } => {}
+            runs::Event::Message { role, text } => {
+                let kind = match role {
+                    runs::Role::User => Kind::User,
+                    runs::Role::Assistant => Kind::Answer,
+                    runs::Role::Thinking => Kind::Thinking,
+                };
+                self.push(kind, text.clone());
+            }
+            runs::Event::Tool { tool, subject } => {
+                self.event(AgentEvent::Running {
+                    tool: tool.clone(),
+                    subject: subject.clone(),
+                });
+            }
+            runs::Event::ToolDone { tool, ok, output } => self.event(AgentEvent::Finished {
+                tool: tool.clone(),
+                ok: *ok,
+                output: output.clone(),
+            }),
+            runs::Event::Action {
+                name, ok, output, ..
+            } => {
+                self.event(AgentEvent::Running {
+                    tool: format!("action {name}"),
+                    subject: String::new(),
+                });
+                self.event(AgentEvent::Finished {
+                    tool: name.clone(),
+                    ok: *ok,
+                    output: output.clone(),
+                });
+            }
+            runs::Event::Approval {
+                tool,
+                subject,
+                decision,
+            } => {
+                let word = format!("{decision:?}").to_lowercase();
+                self.push(Kind::Note, format!("  {word}: {tool} {subject}"));
+            }
+            runs::Event::Usage {
+                input,
+                output,
+                cache_read,
+                cache_write,
+            } => self.usage.add(Usage {
+                input: *input,
+                output: *output,
+                cache_read: *cache_read,
+                cache_write: *cache_write,
+            }),
+            runs::Event::Finished { outcome, reason } => {
+                let outcome = format!("{outcome:?}").to_lowercase();
+                let text = if reason.is_empty() {
+                    format!("finished: {outcome}")
+                } else {
+                    format!("finished: {outcome}: {reason}")
+                };
+                self.push(Kind::Note, text);
+            }
+        }
     }
 
     pub(crate) fn busy(&self) -> bool {
@@ -282,6 +317,8 @@ impl AgentView {
             "waiting for you"
         } else if self.running.is_some() {
             "working · Esc stops"
+        } else if self.follow.is_some() {
+            "live · Esc closes"
         } else {
             "Enter sends · Esc closes · /new starts over"
         };
@@ -429,6 +466,10 @@ impl App {
             self.open_runs_panel();
             return;
         }
+        if action == Some(Action::Pipelines) {
+            self.open_pipelines_panel();
+            return;
+        }
         let paste = action == Some(Action::Paste)
             || matches!(key, Key::Char { base: "v" | "V", .. }
                 if self.mods.ctrl && !self.mods.shift && !self.mods.alt && !self.logo);
@@ -474,10 +515,13 @@ impl App {
             }
             Key::Named(NamedKey::Escape) => match &view.running {
                 Some(running) => running.cancel.cancel(),
-                None => view.open = false,
+                None => {
+                    view.follow = None;
+                    view.open = false;
+                }
             },
             Key::Named(NamedKey::Enter) => {
-                if view.running.is_none() {
+                if view.running.is_none() && view.follow.is_none() {
                     let input = std::mem::take(&mut view.input);
                     self.submit_agent(input.trim().to_string());
                 }

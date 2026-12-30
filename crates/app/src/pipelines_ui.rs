@@ -83,6 +83,12 @@ impl App {
                 Pick::PipelineReject(state.id.clone()),
             ));
         }
+        if state.status == Status::Running {
+            panel.entries.push(entry(
+                " ▶ watch it work".into(),
+                Pick::PipelineWatch(state.id.clone()),
+            ));
+        }
         if let (Status::Done, Some((url, _))) = (state.status, crate::pipeline::delivered_pr(state))
         {
             panel.entries.push(entry(
@@ -263,14 +269,7 @@ impl App {
             return self.show_pipeline(&pipeline, &state, None);
         }
         let settings = self.settings.clone();
-        self.show_pipeline(
-            &pipeline,
-            &state,
-            Some(format!(
-                "{} running… the Runs panel shows each stage as it works",
-                state.id
-            )),
-        );
+        self.show_pipeline(&pipeline, &state, Some(format!("{} running…", state.id)));
         self.spawn_job(move |env, _| {
             let runs = pipelines::RunStore::new(&root);
             let mut exec = crate::pipeline::Exec {

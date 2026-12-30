@@ -11,6 +11,7 @@ mod clipboard;
 mod config;
 mod fake_llm;
 mod fake_provider;
+mod follow;
 mod frame;
 mod github;
 mod headless;
@@ -61,6 +62,7 @@ enum AppEvent {
     ConfigChanged,
     Job(u64, remotes::Job),
     Agent(u64, agent_ui::AgentMsg),
+    Follow(u64, follow::FollowMsg),
 }
 
 #[derive(Default)]
@@ -916,6 +918,7 @@ impl ApplicationHandler<AppEvent> for App {
             }
             AppEvent::Job(id, job) => self.job_done(id, job),
             AppEvent::Agent(id, message) => self.agent_message(id, message),
+            AppEvent::Follow(id, message) => self.follow_message(id, message),
         }
     }
 

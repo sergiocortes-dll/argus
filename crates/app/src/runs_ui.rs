@@ -1,5 +1,6 @@
 use crate::App;
 use crate::agent_ui::AgentView;
+use crate::follow::Target;
 use crate::panel::{Entry, Panel, Pick};
 
 impl App {
@@ -34,7 +35,14 @@ impl App {
         let Some(Ok((root, _))) = self.teams.as_ref().map(|teams| teams.active_team()) else {
             return self.panel_error("No team is active".into());
         };
-        match runs::RunStore::new(&root).events(id) {
+        let store = runs::RunStore::new(&root);
+        if store
+            .summary(id)
+            .is_ok_and(|run| run.outcome == runs::Outcome::Running)
+        {
+            return self.follow(Target::Run(id.into()));
+        }
+        match store.events(id) {
             Ok(entries) => {
                 self.panel = None;
                 self.agent = Some(AgentView::replay(id, &entries));

@@ -58,3 +58,25 @@ expect What must change?
 key enter
 wait-for greet was rejected
 shot rejected
+key escape
+type Set-Content actions/slow.ps1 'Start-Sleep 4; Write-Output "slow-$(40 + 2)"'; Set-Content actions/slow.toml "description = 'Slow'`nrun = 'slow.ps1'"
+key enter
+wait-blocks 7
+type Set-Content pipelines/crawl.toml "description = 'Two slow stages'`n[[stages]]`nname = 'one'`naction = 'slow'`n[[stages]]`nname = 'two'`naction = 'slow'`ngate = 'Approve the crawl'"
+key enter
+wait-blocks 8
+key ctrl+shift+p
+type crawl
+key enter
+type now
+key enter
+expect watch it work
+key enter
+wait-for live · Esc closes
+wait-for ▶ one · run
+shot live
+wait-for ▶ two · run
+wait-for waiting for you: Approve the crawl
+shot live-end
+key ctrl+shift+p
+expect waiting

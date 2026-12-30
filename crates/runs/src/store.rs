@@ -1,5 +1,5 @@
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -97,20 +97,28 @@ impl RunStore {
     }
 
     pub fn events(&self, id: &str) -> Result<Vec<Entry>> {
+        Ok(self.events_from(id, 0)?.0)
+    }
+
+    pub fn events_from(&self, id: &str, offset: u64) -> Result<(Vec<Entry>, u64)> {
         let path = self.run_dir(id)?.join(EVENTS);
-        let file = File::open(&path).with_context(|| format!("read {}", path.display()))?;
+        let mut file = File::open(&path).with_context(|| format!("read {}", path.display()))?;
+        file.seek(SeekFrom::Start(offset))?;
+        let mut reader = BufReader::new(file);
         let mut entries = Vec::new();
-        for line in BufReader::new(file).lines() {
-            let line = line?;
-            if line.trim().is_empty() {
-                continue;
+        let mut end = offset;
+        let mut line = Vec::new();
+        while reader.read_until(b'\n', &mut line)? > 0 && line.ends_with(b"\n") {
+            if !line.trim_ascii().is_empty() {
+                match serde_json::from_slice(&line) {
+                    Ok(entry) => entries.push(entry),
+                    Err(_) => break,
+                }
             }
-            match serde_json::from_str(&line) {
-                Ok(entry) => entries.push(entry),
-                Err(_) => break,
-            }
+            end += line.len() as u64;
+            line.clear();
         }
-        Ok(entries)
+        Ok((entries, end))
     }
 
     fn run_dir(&self, id: &str) -> Result<PathBuf> {

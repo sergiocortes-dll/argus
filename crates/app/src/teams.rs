@@ -11,6 +11,7 @@ use teams_domain::{TaskStatus, Team, TeamName};
 use teams_infra::{FsTeamStore, HttpHosts, Keyring};
 
 use crate::App;
+use crate::follow::Target;
 use crate::panel::{Entry, Panel, Pick};
 
 #[derive(Clone)]
@@ -252,6 +253,7 @@ impl App {
             Pick::Action(name) => return self.pick_action(&name),
             Pick::Pipeline(id) => return self.open_pipeline(&id),
             Pick::PipelineStart(name) => return self.pick_pipeline_start(&name),
+            Pick::PipelineWatch(id) => return self.follow(Target::Pipeline(id)),
             Pick::PipelineApprove(id) => return self.approve_pipeline(&id, None),
             Pick::PipelineReject(id) => return self.ask_pipeline_feedback(&id),
             Pick::PipelineReview(id) => return self.review_pipeline(&id),
