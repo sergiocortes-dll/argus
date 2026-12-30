@@ -1,5 +1,3 @@
-#![cfg(windows)]
-
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -8,11 +6,15 @@ const CHILD: &str = "ARGUS_TEST_ORPHAN_DIR";
 #[test]
 fn commands_die_with_the_process_that_started_them() {
     if let Some(dir) = std::env::var_os(CHILD) {
-        let mut command = Command::new("cmd.exe");
-        command.current_dir(dir).args([
-            "/C",
-            "echo x>started& ping -n 4 127.0.0.1 >nul& echo x>late",
-        ]);
+        let (shell, flag, script) = if cfg!(windows) {
+            let script = "echo x>started& ping -n 4 127.0.0.1 >nul& echo x>late";
+            ("cmd.exe", "/C", script)
+        } else {
+            let script = "(echo x >started; sleep 3; echo x >late) & wait";
+            ("sh", "-c", script)
+        };
+        let mut command = Command::new(shell);
+        command.current_dir(dir).args([flag, script]);
         let _ = agent_infra::run_process(command, Duration::from_secs(30), &llm::Cancel::default());
         return;
     }

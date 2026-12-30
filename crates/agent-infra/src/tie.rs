@@ -56,12 +56,35 @@ impl Drop for Tie {
     }
 }
 
-#[cfg(not(windows))]
-pub(crate) struct Tie;
+#[cfg(unix)]
+pub(crate) struct Tie(Child);
 
-#[cfg(not(windows))]
+#[cfg(unix)]
 impl Tie {
-    pub(crate) fn new(_: &Child) -> Option<Self> {
-        None
+    // The watcher's stdin closes when Argus dies, however it dies; a line on it means nothing is left to kill.
+    pub(crate) fn new(child: &Child) -> Option<Self> {
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+        Command::new("sh")
+            .args(["-c", "read -r _ || kill -KILL -- \"-$1\"", "argus-tie"])
+            .arg(child.id().to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .ok()
+            .map(Self)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Tie {
+    fn drop(&mut self) {
+        use std::io::Write;
+        if let Some(mut stdin) = self.0.stdin.take() {
+            let _ = stdin.write_all(b"\n");
+        }
+        let _ = self.0.wait();
     }
 }
