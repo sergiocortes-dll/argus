@@ -298,6 +298,7 @@ mod tests {
             deny: vec!["secrets/".into()],
             allow_commands: vec!["cargo test".into()],
             allow_actions: Vec::new(),
+            read_only_actions: Vec::new(),
         }
     }
 

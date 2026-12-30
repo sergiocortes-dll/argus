@@ -20,6 +20,7 @@ pub struct Policy {
     pub deny: Vec<String>,
     pub allow_commands: Vec<String>,
     pub allow_actions: Vec<String>,
+    pub read_only_actions: Vec<String>,
 }
 
 impl Policy {
@@ -36,19 +37,32 @@ impl Policy {
             Class::Read => Decision::Allow,
             Class::ReadOutside => Decision::Ask,
             Class::Execute if only_inspects(subject) => Decision::Allow,
+            Class::Action if self.read_only && self.changes_nothing(&normalized) => Decision::Allow,
+            Class::Action if self.read_only => Decision::Deny(
+                "the agent is read-only here; an action runs only when allow_actions lists it and its manifest says read_only = true".into(),
+            ),
             _ if self.read_only => Decision::Deny("the team is read-only for the agent".into()),
             Class::Write => Decision::Ask,
             Class::Execute if self.allows_command(subject.trim()) => Decision::Allow,
             Class::Execute => Decision::Ask,
             Class::Action => {
-                let name = normalized.split(' ').next().unwrap_or_default();
-                if self.allow_actions.iter().any(|a| a.trim() == name) {
+                if self.allows_action(&normalized) {
                     Decision::Allow
                 } else {
                     Decision::Ask
                 }
             }
         }
+    }
+
+    fn allows_action(&self, subject: &str) -> bool {
+        let name = subject.split(' ').next().unwrap_or_default();
+        self.allow_actions.iter().any(|a| a.trim() == name)
+    }
+
+    fn changes_nothing(&self, subject: &str) -> bool {
+        let name = subject.split(' ').next().unwrap_or_default();
+        self.allows_action(subject) && self.read_only_actions.iter().any(|a| a == name)
     }
 
     fn allows_command(&self, command: &str) -> bool {
@@ -178,6 +192,7 @@ mod tests {
             deny: vec!["rm -rf".into(), "git push --force".into()],
             allow_commands: vec!["cargo test".into(), "git status".into()],
             allow_actions: vec!["check".into()],
+            read_only_actions: Vec::new(),
         }
     }
 
@@ -203,6 +218,20 @@ mod tests {
             read_only.decide(Class::Action, "check"),
             Decision::Deny(_)
         ));
+        let declared = Policy {
+            read_only_actions: vec!["check".into(), "unlisted".into()],
+            ..read_only
+        };
+        assert_eq!(
+            declared.decide(Class::Action, "check repo=argus"),
+            Decision::Allow
+        );
+        for refused in ["unlisted", "checkout", "check path=rm -rf"] {
+            assert!(matches!(
+                declared.decide(Class::Action, refused),
+                Decision::Deny(_)
+            ));
+        }
     }
 
     #[test]

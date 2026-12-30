@@ -26,7 +26,7 @@ Write plan-{repo}.md for ticket {task} in {repo}. Do not edit any file: your rep
 
 Instruction: {instruction}
 
-The ticket spec is {team_root}/tasks/{task}/spec.md when it exists; follow it and the team rules. The plan names the files to change, the steps in order, the tests to write first, the migration or configuration needs, and the risks. End with a task list (tasks-{repo}) of small, verifiable steps."""
+The ticket spec is {team_root}/tasks/{task}/spec.md when it exists; follow it and the team rules. When you have a verify tool, use it to see whether the checks pass today. The plan names the files to change, the steps in order, the tests to write first, the migration or configuration needs, and the risks. End with a task list (tasks-{repo}) of small, verifiable steps."""
 gate = "G2: approve the plan"
 
 [[stages]]

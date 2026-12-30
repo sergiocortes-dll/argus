@@ -15,6 +15,8 @@ Plan this change. Do not edit any file.
 
 Instruction: {instruction}
 
+When you have a verify tool, use it to see whether the checks pass today.
+
 Read the code you need, then write the plan: goal, files to change, steps, tests to add or update, and risks or open questions."""
 gate = "Approve the plan"
 

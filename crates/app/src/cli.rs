@@ -407,6 +407,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
             let root = store.root(&name)?.context("team has no root")?;
             let rules = teams_infra::load_agent_rules(&root)?;
             let (found, _) = crate::builtins::catalog(&root, &env.home, &name.to_string());
+            let read_only_actions = actions::read_only_names(&found);
             let server = crate::mcp::Server {
                 root: &root,
                 actions: found,
@@ -415,6 +416,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                     deny: rules.deny,
                     allow_commands: rules.allow_commands,
                     allow_actions: rules.allow_actions,
+                    read_only_actions,
                 },
                 parent: p.flags.get("--parent").copied(),
             };

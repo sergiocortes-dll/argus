@@ -36,6 +36,8 @@ struct Manifest {
     #[serde(default)]
     timeout_secs: Option<u64>,
     #[serde(default)]
+    read_only: bool,
+    #[serde(default)]
     inputs: Vec<Input>,
 }
 
@@ -63,7 +65,13 @@ pub struct Action {
     pub description: String,
     pub runner: Runner,
     pub timeout: Duration,
+    pub read_only: bool,
     pub inputs: Vec<Input>,
+}
+
+pub fn read_only_names(actions: &[Action]) -> Vec<String> {
+    let safe = actions.iter().filter(|a| a.read_only);
+    safe.map(|a| a.name.clone()).collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,6 +188,7 @@ fn load(dir: &Path, path: &Path) -> Result<Action> {
         name,
         description: manifest.description,
         runner: Runner::Script(script),
+        read_only: manifest.read_only,
         timeout: Duration::from_secs(
             manifest
                 .timeout_secs

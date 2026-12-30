@@ -319,6 +319,29 @@ mod tests {
                 .contains("allow_actions")
         );
         assert_eq!(replies[4]["error"]["code"], -32601);
+
+        let manifest = root.join("actions/say.hi.toml");
+        let call = r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"say__hi","arguments":{"who":"ana"}}}"#;
+        for (declared, refused) in [("", true), ("read_only = true\n", false)] {
+            let text = std::fs::read_to_string(&manifest).unwrap();
+            std::fs::write(&manifest, format!("{declared}{text}")).unwrap();
+            let (found, _) = actions::discover(&root);
+            let planning = Server {
+                root: &root,
+                policy: Policy {
+                    read_only: true,
+                    allow_actions: vec!["say.hi".into()],
+                    read_only_actions: actions::read_only_names(&found),
+                    ..Policy::default()
+                },
+                actions: found,
+                parent: None,
+            };
+            let mut out = Vec::new();
+            planning.serve(call.as_bytes(), &mut out).unwrap();
+            let reply: Value = serde_json::from_slice(&out).unwrap();
+            assert_eq!(reply["result"]["isError"], refused, "{reply}");
+        }
         let server = Server {
             policy: Policy {
                 deny: vec!["secrets/".into()],
@@ -340,8 +363,8 @@ mod tests {
         let headless = ask("Write", json!({"file_path": "a.txt", "content": "x"}));
         assert!(headless["message"].as_str().unwrap().contains("headless"));
         let runs = runs::RunStore::new(&root).list();
-        assert_eq!(runs.len(), 1);
-        assert_eq!(runs[0].parent.as_deref(), Some("parent-run"));
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[1].parent.as_deref(), Some("parent-run"));
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

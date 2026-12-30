@@ -608,6 +608,10 @@ impl App {
                         deny: rules.deny,
                         allow_commands: rules.allow_commands,
                         allow_actions: rules.allow_actions,
+                        read_only_actions: mcp_catalog
+                            .as_ref()
+                            .map(|(_, found)| actions::read_only_names(found))
+                            .unwrap_or_default(),
                     },
                     teams_infra::load_rule_files(root)
                         .into_iter()

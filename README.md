@@ -93,7 +93,7 @@ Each team is a folder of plain files:
 | `roles/` | Extra instructions for one kind of stage, such as a reviewer |
 | `runs/` | The record of every run |
 
-Add an action named `verify` that runs your tests and the generic pipeline runs it before the review. If it fails, its output goes back to the agent, which gets two attempts to fix the work before the pipeline stops. The settings, with their defaults, are in [`config.example.toml`](config.example.toml).
+Add an action named `verify` that runs your tests and the generic pipeline runs it before the review. If it fails, its output goes back to the agent, which gets two attempts to fix the work before the pipeline stops. With `allow_actions = ["verify"]` under `[agent]` in `team.toml` the agent can run it too while it works, and also while it plans if the action says `read_only = true`. The settings, with their defaults, are in [`config.example.toml`](config.example.toml).
 
 ## Shortcuts
 

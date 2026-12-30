@@ -129,6 +129,7 @@ pub(crate) fn builtins(home: &Path, team: &str) -> Vec<Action> {
                     env: vec![("ARGUS_HOME".into(), home.to_string_lossy().into_owned())],
                 },
                 timeout: Duration::from_secs(600),
+                read_only: spec.name.ends_with(".list") || spec.name == "git.status",
                 inputs: spec
                     .inputs
                     .iter()

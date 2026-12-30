@@ -103,6 +103,9 @@ pub(crate) fn instruct(
         deny: rules.deny,
         allow_commands: rules.allow_commands,
         allow_actions: rules.allow_actions,
+        read_only_actions: actions::read_only_names(
+            &crate::builtins::catalog(task.root, task.home, task.team).0,
+        ),
     };
     let mut rule_files: Vec<Rule> = teams_infra::load_rule_files(task.root)
         .into_iter()
