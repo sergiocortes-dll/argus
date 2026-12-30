@@ -322,14 +322,43 @@ pub(crate) fn answer_review(
     )
 }
 
+fn delivers(pipeline: &Pipeline, state: &State) -> bool {
+    pipeline
+        .stages
+        .iter()
+        .skip(state.next)
+        .any(|s| matches!(&s.step, Step::Action { action, .. } if action == "deliver"))
+}
+
+fn check_delivery(
+    env: &Env,
+    team: &teams_domain::TeamName,
+    pipeline: &Pipeline,
+    state: &State,
+) -> Result<()> {
+    if !delivers(pipeline, state) {
+        return Ok(());
+    }
+    let store = teams_infra::FsTeamStore::open(&env.home)?;
+    teams_application::check_connection(&store, &env.secrets, &env.hosts, team)
+        .context("git sign-in")
+}
+
 pub(crate) fn drive(
     runs: &pipelines::RunStore,
     pipeline: &Pipeline,
     state: &mut State,
     exec: &mut Exec,
 ) -> Result<()> {
-    pipelines::advance(runs, pipeline, state, exec)?;
     let team = teams_domain::TeamName::new(exec.team)?;
+    if state.status == Status::Running
+        && let Err(error) = check_delivery(exec.env, &team, pipeline, state)
+    {
+        state.status = Status::Failed;
+        state.reason = Some(format!("{error:#}"));
+        return runs.save(state);
+    }
+    pipelines::advance(runs, pipeline, state, exec)?;
     match answer_review(exec.env, &team, pipeline, state) {
         Ok(0) => {}
         Ok(n) => println!("replied to {n} review comment(s) on the pull request"),
@@ -359,6 +388,12 @@ pub(crate) fn report(pipeline: &Pipeline, state: &State) -> Result<()> {
         Status::Done => Ok(()),
         Status::Running => Ok(()),
         Status::Failed | Status::Rejected => {
+            if state.status == Status::Failed {
+                println!(
+                    "  fix the cause (argus git login renews a sign-in), then: argus pipeline retry {}",
+                    state.id
+                );
+            }
             bail!(
                 "{}",
                 state.reason.clone().unwrap_or_else(|| "stopped".into())

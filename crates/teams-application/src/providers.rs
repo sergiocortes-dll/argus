@@ -175,6 +175,16 @@ pub fn host_for(
     hosts.host(git.provider, &git.workspace, credential)
 }
 
+pub fn check_connection(
+    store: &impl TeamStore,
+    credentials: &impl Credentials,
+    hosts: &impl Hosts,
+    team: &TeamName,
+) -> Result<()> {
+    let (_, loaded) = open_team(store, team)?;
+    host_for(&loaded, credentials, hosts)?.verify()
+}
+
 fn same_url(a: &str, b: &str) -> bool {
     fn plain(url: &str) -> String {
         let url = url.trim().trim_end_matches('/');

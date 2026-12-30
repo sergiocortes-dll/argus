@@ -80,3 +80,42 @@ wait-for waiting for you: Approve the crawl
 shot live-end
 key ctrl+shift+p
 expect waiting
+key escape
+key escape
+type Set-Content actions/flaky.ps1 'if (Test-Path fixed.txt) { Write-Output "mended" } else { Write-Output "broken"; exit 1 }'; Set-Content actions/flaky.toml "description = 'Flaky'`nrun = 'flaky.ps1'"
+key enter
+wait-blocks 9
+type Set-Content pipelines/mend.toml "description = 'Fails once'`n[[stages]]`nname = 'first'`naction = 'hello'`ninputs = { who = 'you' }`n[[stages]]`nname = 'second'`naction = 'flaky'"
+key enter
+wait-blocks 10
+key ctrl+shift+p
+type mend
+key enter
+type now
+key enter
+wait-for second failed
+expect ↻ retry from the stage that failed
+shot failed
+key escape
+type Set-Content fixed.txt yes
+key enter
+wait-blocks 11
+key ctrl+shift+p
+key enter
+expect retry from the stage that failed
+key enter
+wait-for · mend · done
+expect ✓ first
+shot retried
+key escape
+type Set-Content pipelines/ship.toml "description = 'Ends in a delivery'`n[[stages]]`nname = 'first'`naction = 'hello'`ninputs = { who = 'you' }`n[[stages]]`nname = 'send'`naction = 'deliver'`ninputs = { dir = '.', title = 'x' }"
+key enter
+wait-blocks 12
+key ctrl+shift+p
+type ship
+key enter
+type now
+key enter
+wait-for failed: git sign-in: team acme
+expect-not ✓ first
+shot not-ready

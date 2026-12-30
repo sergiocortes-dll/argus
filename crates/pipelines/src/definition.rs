@@ -196,6 +196,7 @@ pub fn parse(name: &str, text: &str) -> Result<Pipeline> {
                     });
                 let later_stage = var
                     .strip_suffix(".output")
+                    .or_else(|| var.strip_suffix(".result"))
                     .is_some_and(|stage_name| !known.contains(&var) && !seen.contains(stage_name));
                 if !well_formed || later_stage {
                     bail!("{label}: {{{var}}} is not a variable available here");
@@ -203,6 +204,7 @@ pub fn parse(name: &str, text: &str) -> Result<Pipeline> {
             }
         }
         known.insert(format!("{}.output", stage.name));
+        known.insert(format!("{}.result", stage.name));
         stages.push(Stage {
             name: stage.name,
             step,

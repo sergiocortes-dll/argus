@@ -16,8 +16,8 @@ pub use delivery::{
 };
 pub use providers::{
     ConnectGit, Credential, Credentials, Hosts, Remote, RemoteRepo, RepoHost,
-    add_remote_repository, connect_git, credential_key, disconnect_git, find_remote, host_for,
-    remote_repositories,
+    add_remote_repository, check_connection, connect_git, credential_key, disconnect_git,
+    find_remote, host_for, remote_repositories,
 };
 pub use teams::{CreateTeam, Created, TeamSummary, create_team, list_teams, switch_team};
 pub use work::{

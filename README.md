@@ -77,6 +77,8 @@ You need [git](https://git-scm.com), a GitHub repository you can push to, and an
 
 7. If the pull request gets review comments, `argus pipeline review <run>` sends them back to the agent. After you approve, it updates the same pull request and replies to each comment.
 
+If a stage fails, fix the cause and run `argus pipeline retry <run>`: it continues from that stage and keeps the finished work. Argus checks the git sign-in before it starts, so an expired one stops the run before any agent works.
+
 You can do steps 4 to 7 inside the app too, with `Ctrl+Shift+P`. Open a running pipeline there and pick "watch it work" to see the agent live, even when it was started from another terminal. `argus --help` lists every command.
 
 ## Make it yours

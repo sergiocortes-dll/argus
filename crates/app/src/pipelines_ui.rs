@@ -89,6 +89,12 @@ impl App {
                 Pick::PipelineWatch(state.id.clone()),
             ));
         }
+        if state.status == Status::Failed {
+            panel.entries.push(entry(
+                " ↻ retry from the stage that failed".into(),
+                Pick::PipelineRetry(state.id.clone()),
+            ));
+        }
         if let (Status::Done, Some((url, _))) = (state.status, crate::pipeline::delivered_pr(state))
         {
             panel.entries.push(entry(
@@ -200,6 +206,23 @@ impl App {
     }
 
     pub(crate) fn approve_pipeline(&mut self, id: &str, feedback: Option<String>) {
+        self.decide_pipeline(id, |state, pipeline| match &feedback {
+            None => pipelines::approve(state),
+            Some(feedback) => pipelines::reject(state, pipeline, Some(feedback)),
+        });
+    }
+
+    pub(crate) fn retry_pipeline(&mut self, id: &str) {
+        self.decide_pipeline(id, |state, pipeline| {
+            pipelines::retry(state, pipeline).map(|_| ())
+        });
+    }
+
+    fn decide_pipeline(
+        &mut self,
+        id: &str,
+        decide: impl FnOnce(&mut State, &Pipeline) -> anyhow::Result<()>,
+    ) {
         let (root, _) = match self.pipeline_team() {
             Ok(found) => found,
             Err(error) => return self.panel_error(error),
@@ -207,10 +230,7 @@ impl App {
         let runs = pipelines::RunStore::new(&root);
         let decided = runs.load(id).and_then(|mut state| {
             let pipeline = pipelines::find(&root, &state.pipeline)?;
-            match &feedback {
-                None => pipelines::approve(&mut state)?,
-                Some(feedback) => pipelines::reject(&mut state, &pipeline, Some(feedback))?,
-            }
+            decide(&mut state, &pipeline)?;
             runs.save(&state)?;
             Ok((pipeline, state))
         });

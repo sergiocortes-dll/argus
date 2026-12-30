@@ -8,6 +8,8 @@ use pipelines::{Executor, RunStore, Stage, Status, StepResult};
 struct Fake {
     prompts: Vec<(String, String, Option<PathBuf>)>,
     fail: Option<&'static str>,
+    verify: Option<bool>,
+    delivered: Vec<BTreeMap<String, String>>,
 }
 
 impl Executor for Fake {
@@ -38,6 +40,20 @@ impl Executor for Fake {
         inputs: &BTreeMap<String, String>,
         _: &str,
     ) -> Option<StepResult> {
+        if action == "verify" {
+            return self.verify.map(|ok| StepResult {
+                ok,
+                output: "Ran 50 tests".into(),
+                ..StepResult::default()
+            });
+        }
+        if action == "deliver" {
+            self.delivered.push(inputs.clone());
+            return Some(StepResult {
+                ok: self.fail != Some("deliver"),
+                ..StepResult::default()
+            });
+        }
         (action == "worktree.new").then(|| StepResult {
             ok: true,
             output: format!("made {}", inputs["task"]),
@@ -150,6 +166,86 @@ fn a_failed_stage_stops_and_a_bare_reject_ends_the_run() {
     pipelines::reject(&mut state, &pipeline, None).unwrap();
     assert_eq!(state.status, Status::Rejected);
     assert!(store.load("../escape").is_err());
+    fs::remove_dir_all(&root).unwrap();
+}
+
+fn generic(name: &str) -> (PathBuf, pipelines::Pipeline, RunStore, pipelines::State) {
+    let root = team(name);
+    let (_, text) = pipelines::TEMPLATES
+        .iter()
+        .find(|(n, _)| *n == "generic")
+        .unwrap();
+    fs::create_dir_all(pipelines::pipelines_dir(&root)).unwrap();
+    fs::write(pipelines::pipelines_dir(&root).join("generic.toml"), text).unwrap();
+    let pipeline = pipelines::find(&root, "generic").unwrap();
+    let store = RunStore::new(&root);
+    let given = BTreeMap::from([("workdir".to_string(), root.to_string_lossy().into_owned())]);
+    let state = pipelines::start(&store, &pipeline, &root, "fix bug", &given).unwrap();
+    (root, pipeline, store, state)
+}
+
+#[test]
+fn a_failed_delivery_is_retried_alone_and_reports_the_checks() {
+    let (root, pipeline, store, mut state) = generic("retry");
+    let mut exec = Fake {
+        fail: Some("deliver"),
+        verify: Some(true),
+        ..Fake::default()
+    };
+    assert!(pipelines::retry(&mut state, &pipeline).is_err());
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    pipelines::approve(&mut state).unwrap();
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    let review = &exec.prompts.last().unwrap().1;
+    assert!(review.contains("Result of verify: passed"));
+    assert!(review.contains("Ran 50 tests"));
+
+    pipelines::approve(&mut state).unwrap();
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    assert_eq!(state.status, Status::Failed);
+    let prompts = exec.prompts.len();
+
+    exec.fail = None;
+    assert_eq!(pipelines::retry(&mut state, &pipeline).unwrap(), "deliver");
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    assert_eq!(state.status, Status::Done);
+    assert_eq!(state.reason, None);
+    assert_eq!(exec.prompts.len(), prompts);
+    assert_eq!(exec.delivered.len(), 2);
+    assert!(exec.delivered[1]["body"].ends_with("Checks (verify): passed"));
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_retried_gated_stage_keeps_its_feedback() {
+    let (root, pipeline, store, mut state) = generic("retry-feedback");
+    let mut exec = Fake::default();
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    pipelines::reject(&mut state, &pipeline, Some("name the files")).unwrap();
+    exec.fail = Some("plan");
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    assert_eq!(state.status, Status::Failed);
+    exec.fail = None;
+    assert_eq!(pipelines::retry(&mut state, &pipeline).unwrap(), "plan");
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    assert!(exec.prompts.last().unwrap().1.contains("name the files"));
+    assert_eq!(state.waiting_on(&pipeline).unwrap().name, "plan");
+
+    pipelines::approve(&mut state).unwrap();
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    pipelines::approve(&mut state).unwrap();
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    assert!(exec.delivered[0]["body"].contains("not run"));
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_run_stopped_before_any_stage_retries_where_it_was() {
+    let (root, pipeline, _, mut state) = generic("retry-start");
+    state.status = Status::Failed;
+    state.reason = Some("the git provider is not ready".into());
+    assert_eq!(pipelines::retry(&mut state, &pipeline).unwrap(), "plan");
+    assert_eq!(state.next, 0);
     fs::remove_dir_all(&root).unwrap();
 }
 

@@ -48,7 +48,7 @@ pub(crate) const USAGE: &str = "usage:
   argus runs list | show <id>
   argus action list | run <name> [input=value...]
   argus pipeline list | init <generic|tekus> | start <name> [input=value...] [--issue <repo>#<n>] -- [instruction...]
-  argus pipeline status [<run>] | approve <run> | reject <run> [feedback...] | review <run>
+  argus pipeline status [<run>] | approve <run> | reject <run> [feedback...] | retry <run> | review <run>
   git login signs in to GitHub in the browser and connects the team (workspace: your user);
   git connect reads the token from ARGUS_GIT_TOKEN or the first line of stdin;
   agent key reads the API key from ARGUS_AGENT_KEY or the first line of stdin;
@@ -290,10 +290,20 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                         .and_then(|c| c.strip_prefix("keyring:"));
                     let stored = match key {
                         Some(key) => match env.secrets.get(key)? {
-                            Some(c) => format!(
-                                "token stored{}",
-                                c.user.map(|u| format!(" for {u}")).unwrap_or_default()
-                            ),
+                            Some(c) => {
+                                let user = c.user.map(|u| format!(" for {u}")).unwrap_or_default();
+                                match teams_application::check_connection(
+                                    &store,
+                                    &env.secrets,
+                                    &env.hosts,
+                                    &name,
+                                ) {
+                                    Ok(()) => format!("token works{user}"),
+                                    Err(error) => {
+                                        format!("token stored{user}, but not usable: {error:#}")
+                                    }
+                                }
+                            }
                             None => "token missing; connect again".into(),
                         },
                         None => "no token reference".into(),
@@ -506,17 +516,22 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
             crate::pipeline::drive(&runs, &definition, &mut state, &mut exec)?;
             crate::pipeline::report(&definition, &state)?;
         }
-        ["pipeline", verb @ ("approve" | "reject"), id, ..] => {
+        ["pipeline", verb @ ("approve" | "reject" | "retry"), id, ..] => {
             let name = team()?;
             let root = store.root(&name)?.context("team has no root")?;
             let runs = pipelines::RunStore::new(&root);
             let mut state = runs.load(id)?;
             let definition = pipelines::find(&root, &state.pipeline)?;
-            if verb == "approve" {
-                pipelines::approve(&mut state)?;
-            } else {
-                let feedback = p.words[3..].join(" ");
-                pipelines::reject(&mut state, &definition, Some(&feedback))?;
+            match verb {
+                "approve" => pipelines::approve(&mut state)?,
+                "retry" => {
+                    let stage = pipelines::retry(&mut state, &definition)?;
+                    println!("retrying from {stage}");
+                }
+                _ => {
+                    let feedback = p.words[3..].join(" ");
+                    pipelines::reject(&mut state, &definition, Some(&feedback))?;
+                }
             }
             runs.save(&state)?;
             let settings = load_settings()?;

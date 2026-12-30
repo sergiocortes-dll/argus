@@ -257,6 +257,7 @@ impl App {
             Pick::PipelineApprove(id) => return self.approve_pipeline(&id, None),
             Pick::PipelineReject(id) => return self.ask_pipeline_feedback(&id),
             Pick::PipelineReview(id) => return self.review_pipeline(&id),
+            Pick::PipelineRetry(id) => return self.retry_pipeline(&id),
             Pick::Explain(text) => return self.panel_error(text),
             Pick::Open(dir) => {
                 if !dir.is_dir() {

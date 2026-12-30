@@ -228,6 +228,30 @@ pub fn reject(state: &mut State, pipeline: &Pipeline, feedback: Option<&str>) ->
     Ok(())
 }
 
+pub fn retry(state: &mut State, pipeline: &Pipeline) -> Result<String> {
+    if state.status != Status::Failed {
+        bail!(
+            "pipeline run {} is {}; only a failed run can be retried",
+            state.id,
+            format!("{:?}", state.status).to_lowercase()
+        );
+    }
+    if let Some(failed) = state.history.last().filter(|r| !r.ok) {
+        state.next = pipeline
+            .stages
+            .iter()
+            .position(|s| s.name == failed.stage)
+            .with_context(|| format!("the pipeline no longer has a stage {}", failed.stage))?;
+    }
+    let stage = pipeline
+        .stages
+        .get(state.next)
+        .context("the pipeline has no stage left to run")?;
+    state.status = Status::Running;
+    state.reason = None;
+    Ok(stage.name.clone())
+}
+
 pub fn reopen(state: &mut State, pipeline: &Pipeline, feedback: &str) -> Result<String> {
     if state.status != Status::Done {
         bail!(
@@ -275,6 +299,11 @@ pub fn advance(
             Ok(Some(result)) => result,
             Ok(None) => {
                 state.next += 1;
+                state.vars.remove(&format!("{}.output", stage.name));
+                state.vars.insert(
+                    format!("{}.result", stage.name),
+                    "not run (the team has no such action)".into(),
+                );
                 state.history.push(record(
                     stage,
                     None,
@@ -299,7 +328,7 @@ pub fn advance(
                 .output
                 .push_str(&format!("\ncannot save the output: {error:#}"));
         }
-        if stage.gate.is_some() {
+        if result.ok && stage.gate.is_some() {
             state.vars.remove("feedback");
         }
         state
@@ -308,6 +337,10 @@ pub fn advance(
         state.vars.insert(
             format!("{}.output", stage.name),
             result.output.trim().to_string(),
+        );
+        state.vars.insert(
+            format!("{}.result", stage.name),
+            if result.ok { "passed" } else { "failed" }.into(),
         );
         state.vars.extend(result.set);
         state.next += 1;
