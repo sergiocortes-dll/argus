@@ -11,8 +11,8 @@ use anyhow::Result;
 use teams_domain::{Branch, Team, TeamName};
 
 pub use delivery::{
-    Deliver, Delivered, Issue, PullRequest, REPLY_MARK, ReviewComment, deliver, fetch_issue,
-    fetch_review, pull_request_number, reply_review,
+    Comment, Deliver, Delivered, Issue, PullRequest, REPLY_MARK, ReviewComment, deliver,
+    fetch_issue, fetch_review, pull_request_number, reply_review,
 };
 pub use providers::{
     ConnectGit, Credential, Credentials, Grant, Hosts, Remote, RemoteRepo, Renewal, RepoHost,

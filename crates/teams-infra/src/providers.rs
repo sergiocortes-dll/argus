@@ -149,6 +149,27 @@ impl Bitbucket {
     }
 }
 
+impl Bitbucket {
+    fn post_comment(&self, repo: &str, n: &str, request: &Value) -> Result<()> {
+        let url = format!(
+            "{}/repositories/{}/{}/pullrequests/{}/comments",
+            self.api,
+            self.workspace,
+            slug(repo)?,
+            number(n)?
+        );
+        let auth = Auth::Basic(&self.user, &self.token);
+        match self.http.post_json(&url, &auth, &[], request)?.status {
+            200..=299 => Ok(()),
+            401 => bail!("Bitbucket rejected the email or API token (401)"),
+            403 => bail!(
+                "the API token cannot comment on pull requests (403); it needs the write:pullrequest:bitbucket scope"
+            ),
+            status => bail!("Bitbucket refused the comment ({status})"),
+        }
+    }
+}
+
 impl RepoHost for Bitbucket {
     fn verify(&self) -> Result<()> {
         self.get(&self.first_page(1)).map(drop)
@@ -198,29 +219,19 @@ impl RepoHost for Bitbucket {
     }
 
     fn reply(&self, repo: &str, n: &str, to: &ReviewComment, body: &str) -> Result<()> {
-        let url = format!(
-            "{}/repositories/{}/{}/pullrequests/{}/comments",
-            self.api,
-            self.workspace,
-            slug(repo)?,
-            number(n)?
-        );
         let parent: u64 = to
             .id
             .parse()
             .with_context(|| format!("{:?} is not a Bitbucket comment id", to.id))?;
-        let request = json!({"content": {"raw": body}, "parent": {"id": parent}});
-        let response =
-            self.http
-                .post_json(&url, &Auth::Basic(&self.user, &self.token), &[], &request)?;
-        match response.status {
-            200..=299 => Ok(()),
-            401 => bail!("Bitbucket rejected the email or API token (401)"),
-            403 => bail!(
-                "the API token cannot comment on pull requests (403); it needs the write:pullrequest:bitbucket scope"
-            ),
-            status => bail!("Bitbucket refused the reply ({status})"),
-        }
+        self.post_comment(
+            repo,
+            n,
+            &json!({"content": {"raw": body}, "parent": {"id": parent}}),
+        )
+    }
+
+    fn comment(&self, repo: &str, n: &str, body: &str) -> Result<()> {
+        self.post_comment(repo, n, &json!({"content": {"raw": body}}))
     }
 
     fn issue(&self, repo: &str, id: &str) -> Result<Issue> {
@@ -405,6 +416,32 @@ impl GitHub {
     }
 }
 
+impl GitHub {
+    fn post_comment(&self, repo: &str, path: &str, body: &str) -> Result<()> {
+        let url = format!(
+            "{}/repos/{}/{}/{path}",
+            self.api,
+            self.workspace,
+            slug(repo)?
+        );
+        let response = self.http.post_json(
+            &url,
+            &Auth::Bearer(&self.token),
+            &GITHUB_HEADERS,
+            &json!({ "body": body }),
+        )?;
+        match response.status {
+            200..=299 => Ok(()),
+            401 => bail!("GitHub rejected the token (401)"),
+            403 | 404 => bail!(
+                "GitHub refused the comment ({}); the token needs write access to pull requests",
+                response.status
+            ),
+            status => bail!("GitHub refused the comment ({status})"),
+        }
+    }
+}
+
 impl RepoHost for GitHub {
     fn verify(&self) -> Result<()> {
         self.get(&format!("{}/user", self.api)).map(drop)
@@ -474,36 +511,21 @@ impl RepoHost for GitHub {
     }
 
     fn reply(&self, repo: &str, n: &str, to: &ReviewComment, body: &str) -> Result<()> {
-        let base = format!("{}/repos/{}/{}", self.api, self.workspace, slug(repo)?);
-        let n = number(n)?;
-        let (url, body) = match to.id.strip_prefix("inline-") {
-            Some(id) if id.chars().all(|c| c.is_ascii_digit()) => (
-                format!("{base}/pulls/{n}/comments/{id}/replies"),
-                body.to_string(),
+        match to.id.strip_prefix("inline-") {
+            Some(id) if id.chars().all(|c| c.is_ascii_digit()) => self.post_comment(
+                repo,
+                &format!("pulls/{}/comments/{id}/replies", number(n)?),
+                body,
             ),
             _ => {
                 let quote = to.body.trim().lines().next().unwrap_or_default();
-                (
-                    format!("{base}/issues/{n}/comments"),
-                    format!("> **{}**: {quote}\n\n{body}", to.author),
-                )
+                self.comment(repo, n, &format!("> **{}**: {quote}\n\n{body}", to.author))
             }
-        };
-        let response = self.http.post_json(
-            &url,
-            &Auth::Bearer(&self.token),
-            &GITHUB_HEADERS,
-            &json!({ "body": body }),
-        )?;
-        match response.status {
-            200..=299 => Ok(()),
-            401 => bail!("GitHub rejected the token (401)"),
-            403 | 404 => bail!(
-                "GitHub refused the reply ({}); the token needs write access to pull requests",
-                response.status
-            ),
-            status => bail!("GitHub refused the reply ({status})"),
         }
+    }
+
+    fn comment(&self, repo: &str, n: &str, body: &str) -> Result<()> {
+        self.post_comment(repo, &format!("issues/{}/comments", number(n)?), body)
     }
 
     fn issue(&self, repo: &str, id: &str) -> Result<Issue> {
@@ -824,6 +846,37 @@ mod tests {
         );
         let err = format!("{:#}", host.reply("api", "3", &to, "Done.").unwrap_err());
         assert!(err.contains("write access"), "{err}");
+    }
+
+    #[test]
+    fn comments_go_to_the_pull_request_itself() {
+        let created = |_: &str| {
+            vec![Reply {
+                status: 201,
+                headers: Vec::new(),
+                body: "{}".into(),
+            }]
+        };
+        let (base, requests) = serve(created);
+        github(&base).comment("api", "3", "Rounds totals.").unwrap();
+        let sent = requests.recv().unwrap();
+        assert_eq!(sent.line, "POST /repos/acme/api/issues/3/comments HTTP/1.1");
+        assert_eq!(
+            serde_json::from_str::<Value>(&sent.body).unwrap(),
+            json!({"body": "Rounds totals."})
+        );
+        assert!(github(&base).comment("api", "3/../4", "x").is_err());
+        let (base, requests) = serve(created);
+        bitbucket(&base).comment("ark_db", "9", "Done.").unwrap();
+        let sent = requests.recv().unwrap();
+        assert_eq!(
+            sent.line,
+            "POST /repositories/tekusco/ark_db/pullrequests/9/comments HTTP/1.1"
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&sent.body).unwrap(),
+            json!({"content": {"raw": "Done."}})
+        );
     }
 
     #[test]

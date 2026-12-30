@@ -687,6 +687,15 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                 "{committed}pushed {} and {verb} {}",
                 delivered.branch, delivered.url
             );
+            match delivered.comment {
+                teams_application::Comment::NotNeeded => {}
+                teams_application::Comment::Posted => {
+                    println!("commented what changed on the pull request");
+                }
+                teams_application::Comment::Failed(error) => {
+                    println!("could not comment on the pull request: {error}");
+                }
+            }
         }
         ["git", "disconnect"] => {
             let name = team()?;

@@ -69,6 +69,14 @@ pub struct Delivered {
     pub committed: bool,
     pub opened: bool,
     pub url: String,
+    pub comment: Comment,
+}
+
+#[derive(Debug)]
+pub enum Comment {
+    NotNeeded,
+    Posted,
+    Failed(String),
 }
 
 pub fn pull_request_number(url: &str) -> Option<&str> {
@@ -186,9 +194,25 @@ pub fn deliver(
         .unwrap_or(repository.name.as_str())
         .to_string();
     let existing = host.find_pull_request(&slug, worktree.branch.as_str())?;
+    let news = existing.is_some()
+        && (committed || git.commits_ahead(cmd.dir, &worktree.branch).unwrap_or(1) > 0);
     git.push(cmd.dir, &worktree.branch)?;
+    let mut comment = Comment::NotNeeded;
     let (url, opened) = match existing {
-        Some(url) => (url, false),
+        Some(url) => {
+            if news {
+                let text = format!("**{title}**\n\n{}", cmd.body.trim());
+                let text = format!("{}\n\n{REPLY_MARK}", text.trim());
+                comment = match pull_request_number(&url)
+                    .context("the pull request has no number")
+                    .and_then(|number| host.comment(&slug, number, &text))
+                {
+                    Ok(()) => Comment::Posted,
+                    Err(error) => Comment::Failed(format!("{error:#}")),
+                };
+            }
+            (url, false)
+        }
         None => (
             host.open_pull_request(&PullRequest {
                 repo: slug,
@@ -206,6 +230,7 @@ pub fn deliver(
         committed,
         opened,
         url,
+        comment,
     })
 }
 
@@ -303,6 +328,7 @@ mod tests {
         };
         let delivered = deliver(&store, &git, &credentials, &hosts, cmd).unwrap();
         assert!(delivered.committed && delivered.opened);
+        assert!(matches!(delivered.comment, Comment::NotNeeded));
         assert_eq!(
             delivered.url,
             "https://host/api-server/pull/feature/TSK-1->main"
@@ -366,12 +392,20 @@ mod tests {
             team: &team,
             dir: &dir,
             title: "fix review",
-            body: "",
+            body: "Rounds totals.",
         };
         let delivered = deliver(&store, &git, &credentials, &hosts, cmd).unwrap();
         assert!(!delivered.opened);
         assert_eq!(delivered.url, "https://host/api-server/pull/4");
         assert!(git.log.borrow().last().unwrap().starts_with("push "));
+        assert!(matches!(delivered.comment, Comment::Posted));
+        assert_eq!(
+            hosts.replies.lock().unwrap().as_slice(),
+            [(
+                "pull request 4".to_string(),
+                format!("**fix review**\n\nRounds totals.\n\n{REPLY_MARK}")
+            )]
+        );
     }
 
     #[test]

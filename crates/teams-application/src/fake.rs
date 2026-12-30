@@ -263,6 +263,15 @@ impl RepoHost for FakeHost {
             .push((to.id.clone(), body.to_string()));
         Ok(())
     }
+
+    fn comment(&self, _repo: &str, number: &str, body: &str) -> Result<()> {
+        self.verify()?;
+        self.replies
+            .lock()
+            .unwrap()
+            .push((format!("pull request {number}"), body.to_string()));
+        Ok(())
+    }
 }
 
 impl Hosts for FakeHosts {
