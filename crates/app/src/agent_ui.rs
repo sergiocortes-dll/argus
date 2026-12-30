@@ -612,6 +612,7 @@ impl App {
                             .as_ref()
                             .map(|(_, found)| actions::read_only_names(found))
                             .unwrap_or_default(),
+                        workdir: None,
                     },
                     teams_infra::load_rule_files(root)
                         .into_iter()
@@ -633,6 +634,10 @@ impl App {
             .or_else(|| self.team_cwd())
             .or_else(|| std::env::current_dir().ok())
             .unwrap_or_else(|| PathBuf::from("."));
+        let policy = Policy {
+            workdir: Some(root.to_string_lossy().into_owned()),
+            ..policy
+        };
         if self.script.is_some()
             && let Some(env) = &self.team_env
             && !agent_infra::Workspace::new(&env.home).inside(&root)

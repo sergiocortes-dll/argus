@@ -417,6 +417,9 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                     allow_commands: rules.allow_commands,
                     allow_actions: rules.allow_actions,
                     read_only_actions,
+                    workdir: std::env::current_dir()
+                        .ok()
+                        .map(|dir| dir.to_string_lossy().into_owned()),
                 },
                 parent: p.flags.get("--parent").copied(),
             };

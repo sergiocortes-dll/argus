@@ -21,6 +21,7 @@ pub struct Policy {
     pub allow_commands: Vec<String>,
     pub allow_actions: Vec<String>,
     pub read_only_actions: Vec<String>,
+    pub workdir: Option<String>,
 }
 
 impl Policy {
@@ -36,14 +37,13 @@ impl Policy {
         match class {
             Class::Read => Decision::Allow,
             Class::ReadOutside => Decision::Ask,
-            Class::Execute if only_inspects(subject) => Decision::Allow,
+            Class::Execute if self.runs_unasked(subject) => Decision::Allow,
             Class::Action if self.read_only && self.changes_nothing(&normalized) => Decision::Allow,
             Class::Action if self.read_only => Decision::Deny(
                 "the agent is read-only here; an action runs only when allow_actions lists it and its manifest says read_only = true".into(),
             ),
             _ if self.read_only => Decision::Deny("the team is read-only for the agent".into()),
             Class::Write => Decision::Ask,
-            Class::Execute if self.allows_command(subject.trim()) => Decision::Allow,
             Class::Execute => Decision::Ask,
             Class::Action => {
                 if self.allows_action(&normalized) {
@@ -53,6 +53,34 @@ impl Policy {
                 }
             }
         }
+    }
+
+    fn runs_unasked(&self, command: &str) -> bool {
+        let steps = command.trim().replace("&&", "\n").replace("||", "\n");
+        steps.split(['\n', ';']).all(|step| {
+            let mut parts = step.split('|').map(quieted);
+            parts.next().is_some_and(|part| self.is_harmless(part)) && parts.all(shortens)
+        })
+    }
+
+    fn is_harmless(&self, step: &str) -> bool {
+        let here = |folder: &str| {
+            let workdir = self.workdir.as_deref();
+            workdir.is_some_and(|workdir| same_folder(workdir, folder))
+        };
+        enters(step).is_some_and(here)
+            || (!self.is_near_a_deny_rule(step) && inspects(step, &here))
+            || (!self.read_only && self.allows_command(step))
+    }
+
+    fn is_near_a_deny_rule(&self, step: &str) -> bool {
+        let plain = |text: &str| squeeze(text).to_ascii_lowercase().replace('\\', "/");
+        let step = plain(step);
+        self.deny.iter().any(|rule| {
+            let rule = plain(rule);
+            let rule = rule.trim_matches('/');
+            !rule.is_empty() && step.contains(rule)
+        })
     }
 
     fn allows_action(&self, subject: &str) -> bool {
@@ -66,7 +94,7 @@ impl Policy {
     }
 
     fn allows_command(&self, command: &str) -> bool {
-        if command.contains(['&', '|', ';', '>', '<', '`', '\n', '\r']) || command.contains("$(") {
+        if command.contains(['&', '|', ';', '>', '<', '`', '(', '\n', '\r']) {
             return false;
         }
         let command = squeeze(command);
@@ -119,56 +147,161 @@ const GIT_READ_OPTIONS: [&str; 24] = [
     "-v",
 ];
 
-fn only_inspects(command: &str) -> bool {
-    command
-        .trim()
-        .replace("&&", "\n")
-        .split(['\n', ';'])
-        .all(|step| {
-            let mut parts = step.split('|').map(|part| {
-                let part = part.trim_end_matches(' ');
-                part.strip_suffix(" 2>&1").unwrap_or(part)
-            });
-            parts.next().is_some_and(inspects) && parts.all(shortens)
-        })
+const VERSIONED: [&str; 14] = [
+    "bun", "cargo", "deno", "dotnet", "git", "go", "java", "node", "npm", "pnpm", "py", "python",
+    "python3", "rustc",
+];
+
+fn words(step: &str) -> Option<Vec<String>> {
+    let mut words = Vec::new();
+    let mut rest = step.trim();
+    while let Some(first) = rest.chars().next() {
+        let after = match first {
+            '"' | '\'' => {
+                let (word, after) = rest[1..].split_once(first)?;
+                let quotable = |c: char| c.is_ascii_graphic() || c == ' ';
+                if word.contains(['$', '`', '\\', '!']) || !word.chars().all(quotable) {
+                    return None;
+                }
+                if !after.is_empty() && !after.starts_with(' ') {
+                    return None;
+                }
+                words.push(word.to_string());
+                after
+            }
+            _ => {
+                let (word, after) = rest.split_once(' ').unwrap_or((rest, ""));
+                let plain = |c: char| c.is_ascii_alphanumeric() || "._/-:^~,".contains(c);
+                if !word.chars().all(plain) {
+                    return None;
+                }
+                words.push(word.to_string());
+                after
+            }
+        };
+        rest = after.trim_start();
+    }
+    Some(words)
+}
+
+fn enters(step: &str) -> Option<&str> {
+    let (command, folder) = step.trim().split_once(' ')?;
+    if command != "cd" && !command.eq_ignore_ascii_case("Set-Location") {
+        return None;
+    }
+    let folder = folder.trim();
+    let folder = folder.strip_prefix("-LiteralPath ").unwrap_or(folder);
+    let quoted = |q: char| folder.strip_prefix(q)?.strip_suffix(q);
+    Some(quoted('"').or_else(|| quoted('\'')).unwrap_or(folder))
+}
+
+fn quieted(part: &str) -> &str {
+    let part = part.trim();
+    ["2>&1", "2>/dev/null"]
+        .iter()
+        .find_map(|quiet| part.strip_suffix(quiet)?.strip_suffix(' '))
+        .unwrap_or(part)
+}
+
+fn is_count(word: &str) -> bool {
+    word.parse::<u32>().is_ok()
+}
+
+fn is_minus_count(word: &str) -> bool {
+    word.strip_prefix('-').is_some_and(is_count)
 }
 
 fn shortens(filter: &str) -> bool {
-    let words: Vec<&str> = filter.split(' ').filter(|w| !w.is_empty()).collect();
-    let count = |text: &str| text.parse::<u32>().is_ok();
+    let Some(words) = words(filter) else {
+        return false;
+    };
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
     match words[..] {
-        ["head" | "tail"] => true,
-        ["head" | "tail", "-n", lines] => count(lines),
-        ["head" | "tail", lines] => lines.strip_prefix('-').is_some_and(count),
+        ["head" | "tail"] | ["wc", "-l"] => true,
+        ["head" | "tail", "-n", lines] => is_count(lines),
+        ["head" | "tail", lines] => is_minus_count(lines),
+        ["grep", ref args @ ..] => greps(args, false),
+        [cmdlet, "-First" | "-Last", lines] => {
+            cmdlet.eq_ignore_ascii_case("Select-Object") && is_count(lines)
+        }
+        [cmdlet, names] => {
+            cmdlet.eq_ignore_ascii_case("Select-Object")
+                && names.chars().all(|c| c.is_ascii_alphanumeric() || c == ',')
+        }
         _ => false,
     }
 }
 
-fn inspects(command: &str) -> bool {
-    let plain = |c: char| c.is_ascii_alphanumeric() || " ._/-:^~".contains(c);
-    if !command.chars().all(plain) {
+fn greps(args: &[&str], in_files: bool) -> bool {
+    let options = args.iter().take_while(|a| a.starts_with('-')).count();
+    let (options, rest) = args.split_at(options);
+    let known = |o: &&str| o.len() > 1 && o[1..].chars().all(|c| "nicvwEFlo".contains(c));
+    let Some((_pattern, files)) = rest.split_first() else {
         return false;
-    }
-    let mut words = command.split(' ').filter(|w| !w.is_empty());
-    match words.next() {
-        Some("pwd") => return words.next().is_none(),
-        Some("echo") => return true,
-        Some("ls") => {
-            return words.all(|word| match word.strip_prefix('-') {
-                Some(flags) => flags.chars().all(|c| "1aAhlrRSt".contains(c)),
-                None => inside_the_folder(word),
-            });
-        }
-        Some("git") => {}
-        _ => return false,
-    }
-    words.next().is_some_and(|w| GIT_READS.contains(&w))
-        && words.all(|word| {
-            let count = word.strip_prefix('-').and_then(|n| n.parse::<u32>().ok());
-            if word.starts_with('-') {
-                GIT_READ_OPTIONS.contains(&word) || count.is_some()
+    };
+    options.iter().all(known)
+        && files.is_empty() != in_files
+        && files.iter().all(|file| is_plain_file(file))
+}
+
+fn inspects(step: &str, here: &dyn Fn(&str) -> bool) -> bool {
+    let Some(words) = words(step) else {
+        return false;
+    };
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let files = |args: &[&str], options: &[&str]| {
+        args.iter().all(|arg| {
+            if arg.starts_with('-') {
+                options.iter().any(|o| o.eq_ignore_ascii_case(arg))
             } else {
-                inside_the_folder(word)
+                is_plain_file(arg)
+            }
+        })
+    };
+    let names_a_file = |args: &[&str]| args.iter().any(|a| !a.starts_with('-'));
+    match words[..] {
+        ["pwd"] | ["echo", ..] => true,
+        [program, "--version"] => VERSIONED.contains(&program),
+        ["ls", ref args @ ..] => args.iter().all(|arg| match arg.strip_prefix('-') {
+            Some(flags) => flags.chars().all(|c| "1aAhlrRSt".contains(c)),
+            None => is_plain_file(arg),
+        }),
+        ["cat", ref args @ ..] => names_a_file(args) && files(args, &["-n"]),
+        ["wc", ref args @ ..] => names_a_file(args) && files(args, &["-l", "-c", "-w"]),
+        ["head" | "tail", "-n", lines, file] => is_count(lines) && is_plain_file(file),
+        ["head" | "tail", lines, file] => is_minus_count(lines) && is_plain_file(file),
+        ["head" | "tail", file] => is_plain_file(file),
+        ["grep", ref args @ ..] => greps(args, true),
+        ["git", "-C", folder, ref args @ ..] => here(folder) && reads_git(args),
+        ["git", ref args @ ..] => reads_git(args),
+        [cmdlet, ref args @ ..] if cmdlet.eq_ignore_ascii_case("Get-Location") => args.is_empty(),
+        [cmdlet, ref args @ ..] if cmdlet.eq_ignore_ascii_case("Get-ChildItem") => files(
+            args,
+            &["-Force", "-Recurse", "-Name", "-File", "-Directory"],
+        ),
+        [cmdlet, file, ref args @ ..] if cmdlet.eq_ignore_ascii_case("Get-Content") => {
+            is_plain_file(file)
+                && match args {
+                    [] | ["-Raw"] => true,
+                    ["-TotalCount" | "-Tail", lines] => is_count(lines),
+                    _ => false,
+                }
+        }
+        _ => false,
+    }
+}
+
+fn reads_git(args: &[&str]) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "._/-:^~".contains(c);
+    let Some((command, args)) = args.split_first() else {
+        return false;
+    };
+    GIT_READS.contains(command)
+        && args.iter().all(|word| {
+            if word.starts_with('-') {
+                GIT_READ_OPTIONS.contains(word) || is_minus_count(word)
+            } else {
+                word.chars().all(plain) && inside_the_folder(word)
             }
         })
 }
@@ -176,6 +309,37 @@ fn inspects(command: &str) -> bool {
 fn inside_the_folder(word: &str) -> bool {
     let drive = word.as_bytes().get(1) == Some(&b':');
     !drive && !word.starts_with(['/', '~']) && !word.split(['/', ':']).any(|part| part == "..")
+}
+
+// Windows opens the same file as `KEY.` or `key~1`, and PowerShell reads `env:X`: they would dodge a deny rule.
+fn is_plain_file(word: &str) -> bool {
+    let path = word.strip_prefix("./").unwrap_or(word);
+    let path = path.strip_suffix('/').unwrap_or(path);
+    let plain = |c: char| c.is_ascii_alphanumeric() || "._/-".contains(c);
+    word == "."
+        || (!word.starts_with('-')
+            && path.chars().all(plain)
+            && path
+                .split('/')
+                .all(|part| !part.is_empty() && !part.ends_with('.')))
+}
+
+fn same_folder(a: &str, b: &str) -> bool {
+    let plain = |path: &str| {
+        if !cfg!(windows) {
+            return path.trim_end_matches('/').to_string();
+        }
+        let path = path.replace('\\', "/").to_ascii_lowercase();
+        let path = path.strip_prefix("//?/").unwrap_or(&path);
+        let path = path.trim_end_matches('/');
+        match path.as_bytes() {
+            [b'/', drive, b'/', ..] if drive.is_ascii_alphabetic() => {
+                format!("{}:{}", *drive as char, &path[2..])
+            }
+            _ => path.to_string(),
+        }
+    };
+    plain(a) == plain(b)
 }
 
 fn squeeze(text: &str) -> String {
@@ -193,6 +357,7 @@ mod tests {
             allow_commands: vec!["cargo test".into(), "git status".into()],
             allow_actions: vec!["check".into()],
             read_only_actions: Vec::new(),
+            workdir: None,
         }
     }
 
@@ -287,6 +452,11 @@ mod tests {
             "git show HEAD~1:src/lib.rs",
             "pwd && ls -la && git log --oneline -5 && git ls-files | head -100",
             "git status --short 2>&1 | tail -n 20; echo ---; ls notas/tests",
+            "cat -n src/lib.rs | head -40; wc -l ./src/lib.rs",
+            "head -n 20 README.md && tail -5 a.py; grep -n \"fn main\" src/main.rs",
+            "python --version || py --version",
+            "echo \"== status ==\" && git diff | grep -v x",
+            "Get-Location; Get-ChildItem -Force | Select-Object Name; Get-Content a.py -Tail 5",
         ] {
             assert_eq!(
                 read_only.decide(Class::Execute, command),
@@ -323,13 +493,37 @@ mod tests {
             "git status || curl x",
             "git log | tee x",
             "git log | head -5 x",
-            "head -5 x",
             "ls ..",
             "ls /etc",
             "ls ~",
             "ls --color=x",
-            "cat x",
+            "cat",
+            "cat /etc/passwd",
+            "cat ../x",
+            "cat ~/x",
+            "cat a//b",
+            "cat C:/x",
+            "cat x*",
+            "cat x > y",
+            "cat env:TOKEN",
+            "ls env:",
+            "Get-Content env:TOKEN",
+            "Get-ChildItem env:",
+            "Get-Content a -Wait",
+            "Get-ChildItem | Select-Object { curl x }",
+            "Get-ChildItem | ForEach-Object Delete",
+            "grep x",
+            "grep -r x .",
+            "grep -f x y",
+            "grep x a | xargs rm",
+            "echo \"$(curl x)\"",
+            "echo \"a\"b",
+            "echo (curl x)",
+            "curl --version",
+            "python --version x",
             "cd x && git status",
+            "cd C:/work/app && git status",
+            "git -C C:/work/app status",
             "echo x > y",
             "echo $HOME",
             "pwd | sh",
@@ -344,6 +538,60 @@ mod tests {
                 "{command}"
             );
         }
+    }
+
+    #[test]
+    fn going_to_its_own_folder_needs_no_approval() {
+        let policy = Policy {
+            workdir: Some("C:/Work/app one".into()),
+            allow_commands: vec!["cargo test".into()],
+            deny: vec!["/secrets/".into(), ".env".into()],
+            ..Policy::default()
+        };
+        let mut allowed = vec![
+            "cd \"C:/Work/app one\" && git status --short",
+            "Set-Location 'C:/Work/app one'; cargo test 2>&1 | tail -5",
+            "Set-Location -LiteralPath 'C:/Work/app one/'; pwd",
+            "git -C \"C:/Work/app one\" log --oneline -3",
+            "cargo test -q && git diff --stat",
+        ];
+        if cfg!(windows) {
+            allowed.extend(["cd \"c:\\work\\APP one\"", "cd '/c/work/app one' && ls"]);
+        }
+        for command in allowed {
+            assert_eq!(
+                policy.decide(Class::Execute, command),
+                Decision::Allow,
+                "{command}"
+            );
+        }
+        for command in [
+            "cd \"C:/Work/app one/..\" && git status",
+            "cd \"C:/Work/app one\" && curl x",
+            "cd \"C:/Work/app one\" && cd secrets && cat key",
+            "cat secrets/key",
+            "cat SECRETS/key",
+            "cat .ENV",
+            "cat \"sec\"rets/key",
+            "cargo test (curl x)",
+            "cargo test \"a; curl x\"",
+            "cargo test | sh",
+            "cargo test & curl x",
+        ] {
+            assert_eq!(
+                policy.decide(Class::Execute, command),
+                Decision::Ask,
+                "{command}"
+            );
+        }
+        let read_only = Policy {
+            read_only: true,
+            ..policy
+        };
+        assert!(matches!(
+            read_only.decide(Class::Execute, "cargo test | tail -5"),
+            Decision::Deny(_)
+        ));
     }
 
     #[test]

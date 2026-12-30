@@ -103,6 +103,7 @@ pub(crate) fn instruct(
         deny: rules.deny,
         allow_commands: rules.allow_commands,
         allow_actions: rules.allow_actions,
+        workdir: Some(task.cwd.to_string_lossy().into_owned()),
         read_only_actions: actions::read_only_names(
             &crate::builtins::catalog(task.root, task.home, task.team).0,
         ),
