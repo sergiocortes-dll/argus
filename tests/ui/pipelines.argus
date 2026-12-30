@@ -29,14 +29,14 @@ expect who:
 type world
 key enter
 expect What should greet do?
-type loudly
+type very loudly
 key enter
 wait-for ✓ approve: Approve the greeting
 expect ✓ greet      hello world
 shot waiting
 key enter
 wait-for · greet · done
-expect ✓ echo       echo hi-world loudly
+expect ✓ echo       echo hi-world very loudly
 expect ↻ bring review comments from https://example.test/acme/web/pull/7
 shot done
 key enter

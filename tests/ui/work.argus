@@ -11,16 +11,40 @@ key ctrl+shift+k
 expect TSK-1  fix  Fix search
 expect ↳ argus  fix/TSK-1-fix-search
 shot panel
-type later
-key enter
-expect TSK-2 has no worktree
-key backspace
-key backspace
-key backspace
-key backspace
-key backspace
 type fix
 key enter
 wait-for fix-TSK-1-fix-search>
 expect-focused worktrees\argus\fix-TSK-1-fix-search>
 shot opened
+key ctrl+shift+k
+type later
+key enter
+expect + worktree of TSK-2 in argus
+key enter
+wait-for feature-TSK-2-later>
+key ctrl+shift+k
+type new
+expect + new task
+key enter
+expect Task id, such as
+type TSK-1
+key enter
+expect already has a task TSK-1
+key backspace
+type 3
+key enter
+expect A short title
+type Add totals
+key enter
+expect Enter keeps feature
+key enter
+expect Opened TSK-3
+expect + worktree of TSK-3 in argus
+shot new-task
+key enter
+wait-for feature-TSK-3-add-totals>
+expect-focused worktrees\argus\feature-TSK-3-add-totals>
+key ctrl+shift+k
+expect TSK-3  feature  Add totals
+expect ↳ argus  feature/TSK-3-add-totals
+shot created

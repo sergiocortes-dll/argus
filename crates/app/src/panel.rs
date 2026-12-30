@@ -22,6 +22,9 @@ pub(crate) enum Ask {
     ActionInput(String, Vec<(String, String)>),
     PipelineInput(String, Vec<(String, String)>),
     PipelineFeedback(String),
+    TaskId,
+    TaskTitle(String),
+    TaskKind(String, String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +48,10 @@ pub(crate) enum Pick {
     PipelineReject(String),
     PipelineReview(String),
     PipelineRetry(String),
+    Work,
+    NewTask,
+    WorktreeFor(String),
+    CreateWorktree(String, String),
 }
 
 pub(crate) struct Prompt {
@@ -198,6 +205,7 @@ impl App {
                 panel.filter.pop();
                 panel.selected = 0;
             }
+            Key::Named(NamedKey::Space) if plain => self.panel_type(" "),
             Key::Char {
                 text: Some(text), ..
             } if plain => self.panel_type(text),

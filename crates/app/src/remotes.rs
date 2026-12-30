@@ -15,6 +15,7 @@ pub(crate) enum Job {
     DeviceCode(Result<teams_infra::DeviceCode, String>),
     Listed(Result<Vec<Remote>, String>),
     Cloned(Result<(String, String), String>),
+    Worktree(Result<crate::work_ui::NewWorktree, String>),
     Action(String, Result<crate::trace::ActionRun, String>),
     Pipeline(Box<Result<(pipelines::Pipeline, pipelines::State), String>>),
     PipelineReopened(
@@ -132,7 +133,7 @@ impl App {
         self.ask("Workspace", Ask::Workspace(provider), hint);
     }
 
-    fn ask(&mut self, title: &'static str, ask: Ask, hint: &str) {
+    pub(crate) fn ask(&mut self, title: &'static str, ask: Ask, hint: &str) {
         let secret = matches!(ask, Ask::Token(..));
         self.panel = Some(Panel::prompt(title, ask, hint.into(), secret));
         self.pacer.mark_dirty();
@@ -150,6 +151,7 @@ impl App {
                 let feedback = text.trim().to_owned();
                 return self.approve_pipeline(&id, Some(feedback));
             }
+            Ask::TaskKind(id, title) => return self.create_task(&id, &title, text.trim()),
             _ => {}
         }
         let text = text.trim().to_owned();
@@ -172,7 +174,12 @@ impl App {
                 Ask::Token(provider, workspace, Some(text)),
                 "Bitbucket API token with the read:repository scope (Ctrl+V pastes)",
             ),
-            Ask::ActionInput(..) | Ask::PipelineInput(..) | Ask::PipelineFeedback(_) => {}
+            Ask::ActionInput(..)
+            | Ask::PipelineInput(..)
+            | Ask::PipelineFeedback(_)
+            | Ask::TaskKind(..) => {}
+            Ask::TaskId => self.submit_task_id(text),
+            Ask::TaskTitle(id) => self.ask_task_kind(id, text),
             Ask::Token(provider, workspace, user) => {
                 let mut panel = Panel::new("Git provider", format!("Connecting to {provider}…"));
                 panel.note = Some(format!("{provider} {workspace}"));
@@ -230,8 +237,10 @@ impl App {
     }
 
     pub(crate) fn job_done(&mut self, id: u64, job: Job) {
-        if matches!(job, Job::Connected(Ok(())) | Job::Cloned(Ok(_)))
-            && let Some(teams) = &mut self.teams
+        if matches!(
+            job,
+            Job::Connected(Ok(())) | Job::Cloned(Ok(_)) | Job::Worktree(Ok(_))
+        ) && let Some(teams) = &mut self.teams
             && let Err(e) = teams.reload()
         {
             log::error!("teams: {e:#}");
@@ -261,6 +270,11 @@ impl App {
                         entry.pick = Pick::Explain(format!("{name} is already in the team"));
                     }
                 }
+            }
+            Job::Worktree(Ok(created)) => self.worktree_created(created),
+            Job::Worktree(Err(error)) => {
+                panel.note = None;
+                panel.error = Some(error);
             }
             Job::Action(name, result) => self.action_done(&name, result),
             Job::Pipeline(result) => self.pipeline_done(*result),

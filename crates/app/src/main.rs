@@ -33,6 +33,7 @@ mod shortcuts;
 mod teams;
 mod trace;
 mod view;
+mod work_ui;
 mod workspace;
 
 use std::collections::HashSet;

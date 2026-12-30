@@ -56,6 +56,8 @@ You need [git](https://git-scm.com), a GitHub repository you can push to, and an
    argus worktree new T-1 your-repo
    ```
 
+   Or press `Ctrl+Shift+K` in the app and pick "new task": it asks for the id, title and type, and then creates the worktree and opens it.
+
 4. Start the pipeline:
 
    ```sh

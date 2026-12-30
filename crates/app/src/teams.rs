@@ -13,6 +13,7 @@ use teams_infra::{FsTeamStore, HttpHosts, Keyring};
 use crate::App;
 use crate::follow::Target;
 use crate::panel::{Entry, Panel, Pick};
+use crate::work_ui::free_repositories;
 
 #[derive(Clone)]
 pub(crate) enum Secrets {
@@ -168,10 +169,7 @@ fn work_entries(root: &Path, team: &Team) -> Vec<Entry> {
             .collect();
         let pick = match worktrees[..] {
             [only] => Pick::Open(worktree_dir(root, &only.path)),
-            [] => Pick::Explain(format!(
-                "{} has no worktree: argus worktree new {} <repo>",
-                task.id, task.id
-            )),
+            [] => Pick::WorktreeFor(task.id.to_string()),
             _ => Pick::Explain(format!("pick one of the worktrees of {}", task.id)),
         };
         let label = format!(" {}  {}  {}", task.id, task.kind, task.title);
@@ -180,6 +178,7 @@ fn work_entries(root: &Path, team: &Team) -> Vec<Entry> {
             label,
             pick,
         });
+        let more = !worktrees.is_empty() && !free_repositories(team, task.id.as_str()).is_empty();
         for w in worktrees {
             entries.push(Entry {
                 label: format!("     ↳ {}  {}", w.repo, w.branch),
@@ -187,7 +186,19 @@ fn work_entries(root: &Path, team: &Team) -> Vec<Entry> {
                 pick: Pick::Open(worktree_dir(root, &w.path)),
             });
         }
+        if more {
+            entries.push(Entry {
+                label: "     + another worktree".into(),
+                search: format!("{} new worktree", task.id),
+                pick: Pick::WorktreeFor(task.id.to_string()),
+            });
+        }
     }
+    entries.push(Entry {
+        label: " + new task".into(),
+        search: "new task create".into(),
+        pick: Pick::NewTask,
+    });
     entries
 }
 
@@ -195,6 +206,18 @@ impl App {
     pub(crate) fn team_cwd(&self) -> Option<PathBuf> {
         let root = &self.teams.as_ref()?.active.as_ref()?.root;
         root.is_dir().then(|| root.clone())
+    }
+
+    pub(crate) fn with_store<T>(
+        &mut self,
+        change: impl FnOnce(&mut FsTeamStore, &TeamName) -> Result<T>,
+    ) -> Result<T> {
+        let teams = self
+            .teams
+            .as_mut()
+            .context("teams are unavailable; see the log")?;
+        let name = teams.active_name()?;
+        change(&mut teams.store, &name)
     }
 
     pub(crate) fn open_teams_panel(&mut self) {
@@ -225,10 +248,7 @@ impl App {
     }
 
     pub(crate) fn open_work_panel(&mut self) {
-        let mut panel = Panel::new(
-            "Work",
-            "No open tasks: argus task new <id> <title> --type <type>",
-        );
+        let mut panel = Panel::new("Work", "Nothing matches");
         match self.teams.as_ref().map(Teams::active_team) {
             Some(Ok((root, team))) => {
                 panel.entries = work_entries(&root, &team);
@@ -258,6 +278,10 @@ impl App {
             Pick::PipelineReject(id) => return self.ask_pipeline_feedback(&id),
             Pick::PipelineReview(id) => return self.review_pipeline(&id),
             Pick::PipelineRetry(id) => return self.retry_pipeline(&id),
+            Pick::Work => return self.open_work_panel(),
+            Pick::NewTask => return self.ask_new_task(),
+            Pick::WorktreeFor(task) => return self.pick_repository(&task, None),
+            Pick::CreateWorktree(task, repo) => return self.start_worktree(task, repo),
             Pick::Explain(text) => return self.panel_error(text),
             Pick::Open(dir) => {
                 if !dir.is_dir() {
@@ -320,11 +344,24 @@ mod tests {
         team.close_task(&TaskId::new("T-3").unwrap()).unwrap();
         let root = Path::new("/r");
         let entries = work_entries(root, &team);
-        assert_eq!(entries.len(), 3);
+        assert_eq!(entries.len(), 4);
         let dir = root.join("worktrees").join("app").join("fix-T-1-do-it");
         assert_eq!(entries[0].pick, Pick::Open(dir.clone()));
         assert_eq!(entries[1].pick, Pick::Open(dir));
         assert!(entries[1].label.contains("fix/T-1"));
-        assert!(matches!(entries[2].pick, Pick::Explain(_)));
+        assert_eq!(entries[2].pick, Pick::WorktreeFor("T-2".into()));
+        assert_eq!(entries[3].pick, Pick::NewTask);
+        team.add_repository(Repository {
+            name: RepoName::new("web").unwrap(),
+            url: "w".into(),
+            base_branch: Branch::new("main").unwrap(),
+        })
+        .unwrap();
+        assert_eq!(free_repositories(&team, "T-1"), ["web"]);
+        assert_eq!(free_repositories(&team, "T-2"), ["app", "web"]);
+        assert_eq!(
+            work_entries(root, &team)[2].pick,
+            Pick::WorktreeFor("T-1".into())
+        );
     }
 }
