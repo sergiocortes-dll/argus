@@ -69,7 +69,7 @@ impl Policy {
             workdir.is_some_and(|workdir| same_folder(workdir, folder))
         };
         enters(step).is_some_and(here)
-            || (!self.is_near_a_deny_rule(step) && inspects(step, &here))
+            || (!self.is_near_a_deny_rule(step) && inspects(&without_globs(step), &here))
             || (!self.read_only && self.allows_command(step))
     }
 
@@ -291,6 +291,27 @@ fn inspects(step: &str, here: &dyn Fn(&str) -> bool) -> bool {
     }
 }
 
+// Only for commands that never print a file's contents: a glob could reach a denied one.
+fn without_globs(step: &str) -> String {
+    let words = step.trim().split(' ');
+    if !words.clone().next().is_some_and(|w| w == "ls" || w == "wc") {
+        return step.to_string();
+    }
+    let words: Vec<&str> = words
+        .map(|word| if is_plain_glob(word) { "x" } else { word })
+        .collect();
+    words.join(" ")
+}
+
+fn is_plain_glob(word: &str) -> bool {
+    let in_a_folder = word.split_once('*').is_some_and(|(at, _)| at.contains('/'));
+    in_a_folder
+        && !word
+            .split('/')
+            .any(|p| p.starts_with('.') && p.contains('*'))
+        && is_plain_file(&word.replace('*', "x"))
+}
+
 fn reads_git(args: &[&str]) -> bool {
     let plain = |c: char| c.is_ascii_alphanumeric() || "._/-:^~".contains(c);
     let Some((command, args)) = args.split_first() else {
@@ -455,6 +476,8 @@ mod tests {
             "cat -n src/lib.rs | head -40; wc -l ./src/lib.rs",
             "head -n 20 README.md && tail -5 a.py; grep -n \"fn main\" src/main.rs",
             "python --version || py --version",
+            "git ls-files notas && wc -l notas/* notas/tests/*.py 2>/dev/null",
+            "ls -la notas/*.py",
             "echo \"== status ==\" && git diff | grep -v x",
             "Get-Location; Get-ChildItem -Force | Select-Object Name; Get-Content a.py -Tail 5",
         ] {
@@ -504,6 +527,15 @@ mod tests {
             "cat a//b",
             "cat C:/x",
             "cat x*",
+            "cat notas/*",
+            "head -5 notas/*",
+            "grep x notas/*",
+            "wc -l *",
+            "wc -l ../*",
+            "wc -l notas/.*",
+            "wc -l notas/*/../x",
+            "ls /etc/*",
+            "ls notas/* > x",
             "cat x > y",
             "cat env:TOKEN",
             "ls env:",
