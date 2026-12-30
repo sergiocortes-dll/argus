@@ -33,6 +33,15 @@ pub struct Screen {
     pub foreground: [u8; 3],
     pub cells: Vec<ScreenCell>,
     pub cursor: Option<(usize, usize)>,
+    pub matches: Vec<MatchSpan>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MatchSpan {
+    pub row: usize,
+    pub first: usize,
+    pub last: usize,
+    pub focused: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +84,9 @@ const MAX_LINK_CELLS: usize = 4096;
 struct Search {
     regex: RegexSearch,
     focused: Option<Match>,
+    ordinal: usize,
+    scrolled: i64,
+    stale: bool,
 }
 
 #[derive(Default)]
@@ -170,6 +182,9 @@ impl Emulator {
             start = end;
         }
         self.advance(&bytes[start..]);
+        if let Some(search) = &mut self.search {
+            search.stale = true;
+        }
     }
 
     fn advance(&mut self, bytes: &[u8]) {
@@ -222,6 +237,10 @@ impl Emulator {
             rows: rows.max(1),
         };
         self.blocks.resize(&mut self.term, |term| term.resize(size));
+        if let Some(search) = &mut self.search {
+            search.focused = None;
+            search.stale = true;
+        }
     }
 
     pub fn size(&self) -> (usize, usize) {
@@ -300,7 +319,7 @@ impl Emulator {
     }
 
     pub fn search(&mut self, query: &str) -> SearchStatus {
-        self.search = None;
+        self.clear_search();
         if query.is_empty() {
             return SearchStatus::default();
         }
@@ -310,12 +329,65 @@ impl Emulator {
         self.search = Some(Search {
             regex,
             focused: None,
+            ordinal: 0,
+            scrolled: self.blocks.scrolled(),
+            stale: false,
         });
+        self.blocks.watch(true, &mut self.term);
         let bottom = Line(self.term.screen_lines() as i32 - 1 - self.display_offset() as i32);
         self.focus_match(Point::new(bottom, self.term.last_column()), Direction::Left)
     }
 
+    pub fn search_stale(&self) -> bool {
+        self.search.as_ref().is_some_and(|s| s.stale)
+    }
+
+    pub fn refresh_search(&mut self) -> SearchStatus {
+        self.follow_focus();
+        let Some(search) = &mut self.search else {
+            return SearchStatus::default();
+        };
+        search.stale = false;
+        let start = Point::new(self.term.topmost_line(), Column(0));
+        let end = Point::new(self.term.bottommost_line(), self.term.last_column());
+        let found: Vec<Match> =
+            RegexIter::new(start, end, Direction::Right, &self.term, &mut search.regex).collect();
+        let same = |m: &Match| search.focused.as_ref() == Some(m);
+        let current = match found.iter().position(same) {
+            Some(index) => index + 1,
+            None if search.ordinal == 0 => found.len(),
+            None => search.ordinal.min(found.len()),
+        };
+        search.ordinal = current;
+        search.focused = current.checked_sub(1).map(|index| found[index].clone());
+        SearchStatus {
+            current,
+            total: found.len(),
+        }
+    }
+
+    fn follow_focus(&mut self) {
+        let scrolled = self.blocks.scrolled();
+        let top = self.term.topmost_line();
+        let Some(search) = &mut self.search else {
+            return;
+        };
+        let moved = (scrolled - std::mem::replace(&mut search.scrolled, scrolled)) as i32;
+        if moved == 0 {
+            return;
+        }
+        search.focused = search.focused.take().and_then(|m| {
+            let (mut start, mut end) = m.into_inner();
+            start.line -= moved;
+            end.line -= moved;
+            (start.line >= top).then_some(start..=end)
+        });
+    }
+
     pub fn search_step(&mut self, older: bool) -> SearchStatus {
+        if self.search_stale() {
+            self.refresh_search();
+        }
         let Some(focused) = self.search.as_ref().and_then(|s| s.focused.clone()) else {
             return self.search_status();
         };
@@ -331,6 +403,7 @@ impl Emulator {
     pub fn clear_search(&mut self) {
         self.search = None;
         self.visible_matches.clear();
+        self.blocks.watch(false, &mut self.term);
     }
 
     fn focus_match(&mut self, origin: Point, direction: Direction) -> SearchStatus {
@@ -363,6 +436,7 @@ impl Emulator {
                 status.current = status.total;
             }
         }
+        search.ordinal = status.current;
         status
     }
 
@@ -462,6 +536,7 @@ impl Emulator {
     }
 
     pub fn screen_into(&mut self, screen: &mut Screen, show_cursor: bool) {
+        self.follow_focus();
         self.collect_visible_matches();
         let focused = self.search.as_ref().and_then(|s| s.focused.clone());
         let content = self.term.renderable_content();
@@ -484,10 +559,27 @@ impl Emulator {
         screen.background = to_array(background);
         screen.foreground = to_array(self.palette.foreground);
         screen.cursor = None;
+        screen.matches.clear();
         let cells = &mut screen.cells;
         cells.clear();
         cells.resize(cols * rows, blank);
         let offset = content.display_offset as i32;
+        for m in &self.visible_matches {
+            for line in m.start().line.0..=m.end().line.0 {
+                let row = line + offset;
+                if row < 0 || row as usize >= rows {
+                    continue;
+                }
+                let starts = line == m.start().line.0;
+                let ends = line == m.end().line.0;
+                screen.matches.push(MatchSpan {
+                    row: row as usize,
+                    first: if starts { m.start().column.0 } else { 0 },
+                    last: if ends { m.end().column.0 } else { cols - 1 },
+                    focused: focused.as_ref() == Some(m),
+                });
+            }
+        }
 
         for indexed in content.display_iter {
             let row = indexed.point.line.0 + offset;
@@ -881,6 +973,58 @@ mod tests {
         emu.feed(b"needle\r\n1\r\n2\r\n3\r\n4");
         assert_eq!(emu.search("needle"), status(1, 1));
         assert!(emu.display_offset() > 0);
+    }
+
+    #[test]
+    fn new_output_is_searched_and_keeps_the_focused_match() {
+        let mut emu = Emulator::new(10, 2);
+        emu.feed(b"needle 1\r\nneedle 2");
+        assert_eq!(emu.search("needle"), status(2, 2));
+        assert_eq!(emu.search_step(true), status(1, 2));
+        assert!(!emu.search_stale());
+        emu.feed(b"\r\nx\r\nneedle 3");
+        assert!(emu.search_stale());
+        assert_eq!(emu.refresh_search(), status(1, 3));
+        assert_eq!(emu.search_step(false), status(2, 3));
+        assert_eq!(row_text(&emu.screen(), 0), "needle 2");
+        emu.clear_search();
+        assert!(!emu.search_stale());
+    }
+
+    #[test]
+    fn the_focused_match_is_followed_when_the_history_is_full() {
+        let mut emu = Emulator::with_history(10, 2, 3);
+        emu.feed(b"a\r\nb\r\nc\r\nneedle 1\r\nneedle 2");
+        emu.search("needle");
+        assert_eq!(emu.search_step(true), status(1, 2));
+        emu.feed(b"\r\nneedle 3\r\nneedle 4");
+        assert_eq!(emu.refresh_search(), status(1, 4));
+        emu.feed(b"\r\nneedle 5\r\nneedle 6");
+        assert_eq!(emu.refresh_search().total, 5);
+    }
+
+    #[test]
+    fn the_first_match_that_arrives_takes_the_focus() {
+        let mut emu = Emulator::new(20, 4);
+        assert_eq!(emu.search("needle"), status(0, 0));
+        emu.feed(b"needle\r\nneedle");
+        assert_eq!(emu.refresh_search(), status(2, 2));
+        emu.resize(9, 4);
+        assert_eq!(emu.refresh_search(), status(2, 2));
+    }
+
+    #[test]
+    fn the_screen_says_where_matches_are() {
+        let mut emu = Emulator::new(5, 2);
+        emu.feed(b"abcneedle");
+        emu.search("needle");
+        let span = |row, first, last| MatchSpan {
+            row,
+            first,
+            last,
+            focused: true,
+        };
+        assert_eq!(emu.screen().matches, [span(0, 3, 4), span(1, 0, 3)]);
     }
 
     #[test]

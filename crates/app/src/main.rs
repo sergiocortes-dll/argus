@@ -255,7 +255,8 @@ impl App {
             self.perform(action);
             return;
         }
-        if self.search.is_some() {
+        let searching = self.search.is_some();
+        if searching && !clipboard::is_ctrl_c(&key, self.mods, self.logo) {
             return;
         }
         let (mods, logo) = (self.mods, self.logo);
@@ -290,7 +291,7 @@ impl App {
         let Some(bytes) = encode_key(&key, mods, pane.emulator.input_modes()) else {
             return;
         };
-        if pane.emulator.display_offset() > 0 || pane.emulator.has_selection() {
+        if !searching && (pane.emulator.display_offset() > 0 || pane.emulator.has_selection()) {
             pane.emulator.scroll_to_bottom();
             pane.emulator.clear_selection();
             self.pacer.mark_dirty();
@@ -659,6 +660,10 @@ impl App {
             let Some(pane) = self.workspace.pane_mut(*id) else {
                 continue;
             };
+            let mut bar = self.search.as_mut().filter(|b| b.pane == *id);
+            if let Some(bar) = &mut bar {
+                bar.refresh(&mut pane.emulator, Instant::now());
+            }
             pane.emulator
                 .screen_into(&mut pane.screen, focused == Some(*id));
             let spans = pane.emulator.block_spans();
@@ -676,9 +681,10 @@ impl App {
             }
             let start = next.cells.len();
             next.cells.extend(screen.cells.iter().map(to_grid_cell));
-            if let Some(bar) = self.search.as_ref().filter(|b| b.pane == *id) {
-                bar.draw(&mut next.cells[start..start + screen.cols]);
-            }
+            let typing_at = bar.map(|bar| {
+                let preedit = self.preedit.as_ref().filter(|_| self.panel.is_none());
+                bar.draw(&mut next.cells[start..], screen, preedit)
+            });
             if focused == Some(*id)
                 && let Some(panel) = &self.panel
             {
@@ -694,10 +700,10 @@ impl App {
                 );
             }
             if focused == Some(*id)
-                && let Some((row, col)) = screen.cursor
+                && let Some((row, col)) = typing_at.or(screen.cursor)
             {
                 let at = start + row * screen.cols;
-                if let Some(preedit) = self.preedit.as_ref().filter(|_| self.search.is_none()) {
+                if let Some(preedit) = self.preedit.as_ref().filter(|_| typing_at.is_none()) {
                     preedit.draw(
                         &mut next.cells[at..at + screen.cols],
                         col,
@@ -879,8 +885,14 @@ impl ApplicationHandler<AppEvent> for App {
             event_loop.set_control_flow(ControlFlow::Poll);
             return;
         }
-        match self.pacer.poll(Instant::now()) {
-            Pace::Idle => event_loop.set_control_flow(ControlFlow::Wait),
+        let now = Instant::now();
+        let search_due = self.search_due();
+        if search_due.is_some_and(|due| due <= now) {
+            self.pacer.mark_dirty();
+        }
+        match self.pacer.poll(now) {
+            Pace::Idle => event_loop
+                .set_control_flow(search_due.map_or(ControlFlow::Wait, ControlFlow::WaitUntil)),
             Pace::DrawNow => {
                 event_loop.set_control_flow(ControlFlow::Wait);
                 self.request_redraw();

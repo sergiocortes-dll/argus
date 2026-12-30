@@ -1,4 +1,4 @@
-use terminal_infra::{Mods, encode_paste};
+use terminal_infra::{Key, Mods, encode_paste};
 
 use crate::App;
 
@@ -23,6 +23,11 @@ pub(crate) fn plain_ctrl(
         "v" | "V" if cfg!(windows) && !shell_pastes => Some(ClipboardAction::Paste),
         _ => None,
     }
+}
+
+pub(crate) fn is_ctrl_c(key: &Key<'_>, mods: Mods, logo: bool) -> bool {
+    let plain = mods.ctrl && !mods.shift && !mods.alt && !logo;
+    plain && matches!(key, Key::Char { base, .. } if base.eq_ignore_ascii_case("c"))
 }
 
 pub(crate) enum Clipboard {

@@ -9,7 +9,8 @@ mod shell;
 
 pub use blocks::{Block, BlockPart, BlockSpan};
 pub use emulator::{
-    Emulator, GridPos, LINK_SCHEMES, Link, Screen, ScreenCell, SearchStatus, SelectionKind, allowed,
+    Emulator, GridPos, LINK_SCHEMES, Link, MatchSpan, Screen, ScreenCell, SearchStatus,
+    SelectionKind, allowed,
 };
 pub use keys::{InputModes, Key, Mods, NamedKey, encode_key};
 pub use mouse::{MouseAction, MouseButton, MouseModes, encode_mouse};

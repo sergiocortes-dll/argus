@@ -12,6 +12,15 @@ pub(crate) struct Preedit {
 }
 
 impl Preedit {
+    pub(crate) fn new(text: impl Into<String>, cursor: Option<usize>) -> Self {
+        let text = text.into();
+        Self { text, cursor }
+    }
+
+    pub(crate) fn width(&self) -> usize {
+        self.text.chars().filter_map(|c| c.width()).sum()
+    }
+
     pub(crate) fn draw(&self, row: &mut [GridCell], col: usize, fg: [u8; 3], bg: [u8; 3]) {
         let mut at = col;
         let mut cursor_cell = None;
@@ -52,10 +61,8 @@ impl App {
     pub(crate) fn on_ime(&mut self, ime: Ime) {
         match ime {
             Ime::Preedit(text, cursor) => {
-                self.preedit = (!text.is_empty()).then(|| Preedit {
-                    text,
-                    cursor: cursor.map(|(start, _)| start),
-                });
+                self.preedit =
+                    (!text.is_empty()).then(|| Preedit::new(text, cursor.map(|(start, _)| start)));
             }
             Ime::Commit(text) => {
                 self.preedit = None;

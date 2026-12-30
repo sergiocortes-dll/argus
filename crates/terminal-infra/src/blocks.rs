@@ -170,6 +170,7 @@ pub(crate) struct Blocks {
     scrolled: i64,
     probe: bool,
     base_history: usize,
+    watched: bool,
 }
 
 fn alt<T: EventListener>(term: &Term<T>) -> bool {
@@ -186,7 +187,20 @@ impl Blocks {
     }
 
     fn active(&self) -> bool {
-        !self.finished.is_empty() || self.current.is_some()
+        self.watched || !self.finished.is_empty() || self.current.is_some()
+    }
+
+    pub fn scrolled(&self) -> i64 {
+        self.scrolled
+    }
+
+    pub fn watch<T: EventListener>(&mut self, watched: bool, term: &mut Term<T>) {
+        let armed = self.active();
+        self.watched = watched;
+        if !alt(term) && armed != self.active() {
+            self.clear_probe(term);
+            self.arm(term);
+        }
     }
 
     fn here<T: EventListener>(&self, term: &Term<T>) -> Pos {
@@ -286,6 +300,8 @@ impl Blocks {
                 }
                 None => {
                     self.forget();
+                    self.scrolled += history as i64 + 1;
+                    self.arm(term);
                     return;
                 }
             }
@@ -337,6 +353,7 @@ impl Blocks {
         let found = take_probes(term);
         if found.len() != rows.len() {
             self.forget();
+            self.arm(term);
             return;
         }
         let scrolled = self.scrolled;

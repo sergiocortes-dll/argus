@@ -14,3 +14,19 @@ expect 0/0
 shot no-match
 key escape
 expect-not needlex
+type clear; echo ("nee" + "dle " + ("." * 120) + " nee" + "dle"); Start-Sleep 3; echo ("nee" + "dle"); Start-Sleep 60
+key enter
+wait-for needle .
+key ctrl+shift+f
+type needle
+expect 2/2
+shot top-row
+wait-for 2/3
+preedit にほん
+expect にほん
+shot preedit
+commit 日本
+expect needle日本
+expect 0/0
+key ctrl+c
+wait-for PS C:\
