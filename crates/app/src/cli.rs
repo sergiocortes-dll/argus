@@ -94,30 +94,17 @@ fn pipeline_args(words: &[&str]) -> Result<(BTreeMap<String, String>, String)> {
 }
 
 fn commit_message(title: &str, body: &str) -> (String, String) {
-    let title = title.trim();
-    let first = title.lines().next().unwrap_or_default().trim();
-    let short: String = first.chars().take(72).collect();
-    if short == title {
-        return (short, body.trim().to_string());
+    let (first, rest) = title.trim().split_once('\n').unwrap_or((title, ""));
+    let (first, body) = (first.trim(), body.trim());
+    let details = if body.is_empty() { rest.trim() } else { body };
+    if first.chars().count() <= 72 {
+        return (first.to_string(), details.to_string());
     }
-    if short == first {
-        let rest = title[title.find('\n').unwrap_or(title.len())..].trim();
-        let body = [rest, body.trim()]
-            .iter()
-            .filter(|t| !t.is_empty())
-            .copied()
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        return (short, body);
-    }
-    let short = format!("{}…", short.chars().take(71).collect::<String>());
-    let body = [title, body.trim()]
-        .iter()
-        .filter(|t| !t.is_empty())
-        .copied()
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    (short, body)
+    let short: String = first.chars().take(71).collect();
+    (
+        format!("{short}…"),
+        format!("{first}\n\n{details}").trim().to_string(),
+    )
 }
 
 fn emit_output(key: &str, value: &str) -> Result<()> {
@@ -995,12 +982,15 @@ mod tests {
         let (title, body) = commit_message(&long, "summary");
         assert_eq!(title.chars().count(), 72);
         assert!(title.ends_with('…'));
-        assert!(body.starts_with("TSK-1: xxx") && body.ends_with("second line\n\nsummary"));
-        let issue = commit_message("Add add(a, b)\n\nCreate calc.py", "Done");
-        assert_eq!(
-            issue,
-            ("Add add(a, b)".into(), "Create calc.py\n\nDone".into())
-        );
+        assert!(body.starts_with("TSK-1: xxx") && body.ends_with("x\n\nsummary"));
+        assert!(commit_message(&long, "").1.ends_with("x\n\nsecond line"));
+        let instruction = "Add add(a, b)\n\nCreate calc.py";
+        for (body, expected) in [("Done", "Done"), (" ", "Create calc.py")] {
+            assert_eq!(
+                commit_message(instruction, body),
+                ("Add add(a, b)".into(), expected.into())
+            );
+        }
     }
 
     #[test]

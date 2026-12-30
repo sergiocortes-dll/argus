@@ -35,7 +35,7 @@ impl Policy {
         match class {
             Class::Read => Decision::Allow,
             Class::ReadOutside => Decision::Ask,
-            Class::Execute if only_inspects_git(subject) => Decision::Allow,
+            Class::Execute if only_inspects(subject) => Decision::Allow,
             _ if self.read_only => Decision::Deny("the team is read-only for the agent".into()),
             Class::Write => Decision::Ask,
             Class::Execute if self.allows_command(subject.trim()) => Decision::Allow,
@@ -105,22 +105,50 @@ const GIT_READ_OPTIONS: [&str; 24] = [
     "-v",
 ];
 
-fn only_inspects_git(command: &str) -> bool {
+fn only_inspects(command: &str) -> bool {
     command
         .trim()
         .replace("&&", "\n")
         .split(['\n', ';'])
-        .all(inspects_git)
+        .all(|step| {
+            let mut parts = step.split('|').map(|part| {
+                let part = part.trim_end_matches(' ');
+                part.strip_suffix(" 2>&1").unwrap_or(part)
+            });
+            parts.next().is_some_and(inspects) && parts.all(shortens)
+        })
 }
 
-fn inspects_git(command: &str) -> bool {
+fn shortens(filter: &str) -> bool {
+    let words: Vec<&str> = filter.split(' ').filter(|w| !w.is_empty()).collect();
+    let count = |text: &str| text.parse::<u32>().is_ok();
+    match words[..] {
+        ["head" | "tail"] => true,
+        ["head" | "tail", "-n", lines] => count(lines),
+        ["head" | "tail", lines] => lines.strip_prefix('-').is_some_and(count),
+        _ => false,
+    }
+}
+
+fn inspects(command: &str) -> bool {
     let plain = |c: char| c.is_ascii_alphanumeric() || " ._/-:^~".contains(c);
     if !command.chars().all(plain) {
         return false;
     }
     let mut words = command.split(' ').filter(|w| !w.is_empty());
-    words.next() == Some("git")
-        && words.next().is_some_and(|w| GIT_READS.contains(&w))
+    match words.next() {
+        Some("pwd") => return words.next().is_none(),
+        Some("echo") => return true,
+        Some("ls") => {
+            return words.all(|word| match word.strip_prefix('-') {
+                Some(flags) => flags.chars().all(|c| "1aAhlrRSt".contains(c)),
+                None => inside_the_folder(word),
+            });
+        }
+        Some("git") => {}
+        _ => return false,
+    }
+    words.next().is_some_and(|w| GIT_READS.contains(&w))
         && words.all(|word| {
             let count = word.strip_prefix('-').and_then(|n| n.parse::<u32>().ok());
             if word.starts_with('-') {
@@ -217,7 +245,7 @@ mod tests {
     }
 
     #[test]
-    fn commands_that_only_inspect_git_need_no_approval() {
+    fn commands_that_only_inspect_need_no_approval() {
         let read_only = Policy {
             read_only: true,
             deny: vec!["secrets/".into()],
@@ -228,6 +256,8 @@ mod tests {
             "git check-ignore -v a.json; git status",
             "git log --oneline -5\ngit diff main..HEAD -- src/lib.rs",
             "git show HEAD~1:src/lib.rs",
+            "pwd && ls -la && git log --oneline -5 && git ls-files | head -100",
+            "git status --short 2>&1 | tail -n 20; echo ---; ls notas/tests",
         ] {
             assert_eq!(
                 read_only.decide(Class::Execute, command),
@@ -261,6 +291,23 @@ mod tests {
             "git status > x",
             "git status && curl x",
             "git status\ncurl x",
+            "git status || curl x",
+            "git log | tee x",
+            "git log | head -5 x",
+            "head -5 x",
+            "ls ..",
+            "ls /etc",
+            "ls ~",
+            "ls --color=x",
+            "cat x",
+            "cd x && git status",
+            "echo x > y",
+            "echo $HOME",
+            "pwd | sh",
+            "git log 2>&1x",
+            "git log 2>&1 x",
+            "git log2>&1",
+            "",
         ] {
             assert_eq!(
                 Policy::default().decide(Class::Execute, command),

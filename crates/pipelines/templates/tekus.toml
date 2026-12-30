@@ -72,5 +72,5 @@ back = "implement"
 [[stages]]
 name = "deliver"
 action = "deliver"
-inputs = { dir = "{worktree}", title = "{task}: {instruction}", body = "{implement.pr}\n\nChecks (verify): {verify.result?}" }
+inputs = { dir = "{worktree}", title = "{task}: {instruction}", body = "{implement.pr}\n\nChecks (verify): {verify.result?}\n\n{issue_url?}" }
 optional = true

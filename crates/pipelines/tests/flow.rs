@@ -231,7 +231,7 @@ fn a_failed_delivery_is_retried_alone_and_reports_the_checks() {
     assert_eq!(exec.prompts.len(), prompts);
     assert_eq!(exec.delivered.len(), 2);
     assert_eq!(
-        exec.delivered[1]["body"],
+        exec.delivered[1]["body"].trim(),
         "Adds login\n\nChecks (verify): passed"
     );
     fs::remove_dir_all(&root).unwrap();
