@@ -1,19 +1,23 @@
 ## New
 
-- Watch a running pipeline live from the Pipelines panel.
-- Retry a pipeline from the stage that stopped, with `argus pipeline retry <run>` or from the panel. This includes runs cut short because Argus was closed.
-- The GitHub sign-in is checked before any agent works, and sign-ins that expire renew by themselves.
-- Pull requests carry only the title, the agent's summary and the result of the checks, plus a link to the issue they came from.
-- Agents can look around (`git status`, `git diff`, `ls`…) without asking.
-- `argus --help` and `argus --version`.
+**Software factory**
+
+- When a delivery updates a pull request that is already open, Argus adds a comment with what changed.
+- If the checks fail, the agent gets their output and up to two attempts to fix the work before the pipeline stops.
+- The agent can run your `verify` action while it plans, if the action says `read_only = true`.
+- Agents ask less: `cat`, `head`, `tail`, `grep`, tool versions and similar look-only commands run without approval inside the working folder. `deny` rules still win.
+- Create tasks and worktrees from the app: `Ctrl+Shift+K`, then "new task".
+- On macOS and Linux, closing Argus now stops the agents and scripts it started, as on Windows.
+
+**Terminal**
+
+- Search follows new output, moves out of the way of matches and shows text being composed with an input method. Ctrl+C still stops the running command while you search.
+- Emoji and other wide characters stay on their columns.
+- PowerShell 7, zsh and fish are now tested with the shell integration, on the systems where they run.
 
 ## Fixed
 
-- **Security:** a command on a second line could run without approval when the team allowed the first one (`allow_commands`). Update if your team uses that setting.
-- Read-only stages are now read-only for every tool of the agent.
-- Two windows can no longer work on the same pipeline run.
-- On Windows, closing Argus stops the agents and scripts it started.
-- Argus opened from a Warp terminal starts about 200 ms faster.
+- Spaces typed in the panels were lost, so an instruction given in the Pipelines panel reached the agent without them.
 
 Existing teams keep their own pipeline files. To get the new texts, delete `pipelines/generic.toml` (or `tekus.toml`) in the team folder, if you have not edited it, and run `argus pipeline init generic` (or `tekus`).
 

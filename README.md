@@ -10,7 +10,7 @@ A GPU-rendered terminal that doubles as a software factory: you plan and give on
 
 It is also a terminal for daily use: tabs, splits, search, clickable links and command blocks.
 
-> Argus is young (v0.1). It is developed and tested on Windows; the macOS and Linux packages are built and unit-tested in CI but have not been tried by hand.
+> Argus is young (v0.3). It is developed and tested on Windows; the macOS and Linux packages are built and tested in CI, with real shells, but have not been tried by hand.
 
 ## Install
 
@@ -77,7 +77,7 @@ You need [git](https://git-scm.com), a GitHub repository you can push to, and an
 
 6. The agent implements and reviews the change, and the pipeline stops again. Approving this gate commits, pushes and opens the pull request. Argus never force-pushes.
 
-7. If the pull request gets review comments, `argus pipeline review <run>` sends them back to the agent. After you approve, it updates the same pull request and replies to each comment.
+7. If the pull request gets review comments, `argus pipeline review <run>` sends them back to the agent. After you approve, it updates the same pull request, comments on it with what changed and replies to each comment.
 
 If a stage fails, fix the cause and run `argus pipeline retry <run>`: it continues from that stage and keeps the finished work. Argus checks the git sign-in before it starts, so an expired one stops the run before any agent works.
 

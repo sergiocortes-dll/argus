@@ -225,6 +225,17 @@ Goal: the developer plans and sends one instruction; agents do the rest inside t
 - F12-3 ✅ Pull request review comments back into the pipeline (`argus pipeline review <run>` reopens a delivered run at implement; deliver updates the same pull request). Verified end to end on GitHub (argus-sandbox PR #2).
 - F12-4 ✅ Review loop in the pipelines panel.
 - F12-5 Replies on the pull request once each comment is addressed (`reply_on_review`, default on); handled comments are not sent back again. Verified end to end on GitHub (argus-sandbox PR #2).
+- F12-6 ✅ A new delivery on an open pull request adds a comment with its summary.
+
+### Phase 13 — v0.3.0: a smoother factory and terminal
+- F13-1 ✅ A failed check goes back to the agent, at most twice.
+- F13-2 ✅ Actions declared `read_only` run in read-only stages, such as `verify` while planning.
+- F13-3 ✅ More look-only commands run without asking; anything close to a `deny` rule asks.
+- F13-4 ✅ Tasks and worktrees are created from the Work panel.
+- F13-5 ✅ Agents and scripts die with Argus on macOS and Linux too.
+- F13-6 ✅ Search: live results, no covered matches, Ctrl+C, IME text.
+- F13-7 ✅ Emoji and fallback glyphs locked to the grid.
+- F13-8 ✅ Shell integration tested in PowerShell 7, zsh and fish.
 
 ### Later
 MCP client (`rmcp`), AI autocomplete, shareable themes, GitLab / Azure DevOps adapters.
