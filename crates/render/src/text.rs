@@ -87,7 +87,10 @@ impl Glyphs {
                 buffer.set_text(&text, &attrs, Shaping::Advanced, None);
                 buffer.shape_until_scroll(font_system, false);
                 let width: f32 = buffer.layout_runs().map(|run| run.line_w).sum();
-                let fits = (width - key.cells as f32 * cell.width).abs() < 0.01;
+                let room = key.cells as f32 * cell.width;
+                let fits = (width - room).abs() < 0.01;
+                // Some macOS fonts report no usable advance.
+                let width = if width.is_finite() { width } else { room };
                 (!fits).then_some(Glyph { buffer, width })
             })
             .is_some()
@@ -521,7 +524,7 @@ mod tests {
             let area = glyphs.area(glyph, size, 0.0, 0.0, bounds).unwrap();
             let left = glyph.col as f32 * size.width;
             let width = glyphs.0[&glyph.key].as_ref().unwrap().width * area.scale;
-            assert!(area.left >= left - 0.01, "{glyph:?}");
+            assert!(area.left >= left - 0.01, "{glyph:?} at {}", area.left);
             assert!(area.left + width <= left + glyph.key.cells as f32 * size.width + 0.01);
         }
         assert!(cfg!(not(windows)) || loose.iter().any(|g| g.key.ch == '😀'));
