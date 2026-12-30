@@ -15,7 +15,7 @@ pub use delivery::{
     fetch_review, pull_request_number, reply_review,
 };
 pub use providers::{
-    ConnectGit, Credential, Credentials, Hosts, Remote, RemoteRepo, RepoHost,
+    ConnectGit, Credential, Credentials, Grant, Hosts, Remote, RemoteRepo, Renewal, RepoHost,
     add_remote_repository, check_connection, connect_git, credential_key, disconnect_git,
     find_remote, host_for, remote_repositories,
 };

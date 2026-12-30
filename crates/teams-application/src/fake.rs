@@ -176,6 +176,7 @@ pub(crate) struct FakeHosts {
     pub token: String,
     pub repos: Vec<RemoteRepo>,
     pub open_pr: Option<String>,
+    pub renews: Option<String>,
     pub comments: Vec<crate::ReviewComment>,
     pub replies: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
 }
@@ -186,6 +187,7 @@ impl FakeHosts {
             token: token.to_owned(),
             repos: Vec::new(),
             open_pr: None,
+            renews: None,
             comments: vec![crate::ReviewComment {
                 id: "inline-1".into(),
                 author: "ana".into(),
@@ -264,6 +266,19 @@ impl RepoHost for FakeHost {
 }
 
 impl Hosts for FakeHosts {
+    fn renew(&self, _: GitProvider, renewal: &crate::Renewal) -> Result<crate::Grant> {
+        if self.renews.as_ref() != Some(&renewal.token) {
+            bail!("bad refresh token");
+        }
+        Ok(crate::Grant {
+            token: self.token.clone(),
+            renewal: Some(crate::Renewal {
+                token: format!("{}-next", renewal.token),
+                expires_at: u64::MAX,
+            }),
+        })
+    }
+
     fn host(
         &self,
         _provider: GitProvider,

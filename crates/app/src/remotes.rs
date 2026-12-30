@@ -189,6 +189,7 @@ impl App {
                                 workspace: &workspace,
                                 user: user.as_deref(),
                                 token: &text,
+                                renewal: None,
                                 base_branch: None,
                             },
                         )

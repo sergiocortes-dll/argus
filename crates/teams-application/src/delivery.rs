@@ -250,6 +250,7 @@ mod tests {
                 workspace: "acme",
                 user: None,
                 token: "secret",
+                renewal: None,
                 base_branch: Some("develop"),
             },
         )

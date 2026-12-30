@@ -1,7 +1,8 @@
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
+use teams_application::{Grant, Renewal};
 
 use crate::http::{Auth, Http};
 
@@ -16,11 +17,10 @@ pub struct DeviceCode {
     pub expires_in: u64,
 }
 
-#[derive(Debug, PartialEq, Eq)]
 enum Poll {
     Pending,
     SlowDown,
-    Token(String),
+    Token(Grant),
 }
 
 pub struct GitHubLogin {
@@ -94,8 +94,8 @@ impl GitHubLogin {
         )?;
         let answer: Value =
             serde_json::from_str(&response.body).context("unexpected GitHub answer")?;
-        if let Some(token) = answer["access_token"].as_str() {
-            return Ok(Poll::Token(token.to_owned()));
+        if let Some(grant) = grant(&answer) {
+            return Ok(Poll::Token(grant));
         }
         match answer["error"].as_str().unwrap_or_default() {
             "authorization_pending" => Ok(Poll::Pending),
@@ -106,7 +106,7 @@ impl GitHubLogin {
         }
     }
 
-    pub fn wait(&self, code: &DeviceCode, cancelled: &dyn Fn() -> bool) -> Result<String> {
+    pub fn wait(&self, code: &DeviceCode, cancelled: &dyn Fn() -> bool) -> Result<Grant> {
         let deadline = Instant::now() + Duration::from_secs(code.expires_in);
         let mut interval = Duration::from_secs(code.interval);
         loop {
@@ -128,6 +128,24 @@ impl GitHubLogin {
         }
     }
 
+    pub fn renew(&self, renewal: &Renewal) -> Result<Grant> {
+        let response = self.http.post_form(
+            &format!("{}/login/oauth/access_token", self.web),
+            &ACCEPT,
+            &[
+                ("client_id", &self.client_id),
+                ("grant_type", "refresh_token"),
+                ("refresh_token", &renewal.token),
+            ],
+        )?;
+        let answer: Value =
+            serde_json::from_str(&response.body).context("unexpected GitHub answer")?;
+        grant(&answer).with_context(|| {
+            let reason = answer["error"].as_str().unwrap_or("no new token");
+            format!("GitHub refused to renew the sign-in: {reason}")
+        })
+    }
+
     pub fn login(&self, token: &str) -> Result<String> {
         let response = self.http.get(
             &format!("{}/user", self.api),
@@ -147,6 +165,19 @@ impl GitHubLogin {
             .map(str::to_owned)
             .context("GitHub sent no login")
     }
+}
+
+fn grant(answer: &Value) -> Option<Grant> {
+    let token = answer["access_token"].as_str()?.to_owned();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+    let renewal = answer["refresh_token"]
+        .as_str()
+        .zip(answer["expires_in"].as_u64())
+        .map(|(token, seconds)| Renewal {
+            token: token.to_owned(),
+            expires_at: now + seconds,
+        });
+    Some(Grant { token, renewal })
 }
 
 #[cfg(test)]
@@ -181,8 +212,37 @@ mod tests {
         assert_eq!(sent.line, "POST /login/device/code HTTP/1.1");
         assert_eq!(sent.body, "client_id=cid&scope=repo");
         let token = login.wait(&code, &|| false).unwrap();
-        assert_eq!(token, "gho_x");
-        assert_eq!(login.login(&token).unwrap(), "octo");
+        assert_eq!(token.token, "gho_x");
+        assert!(token.renewal.is_none());
+        assert_eq!(login.login(&token.token).unwrap(), "octo");
+    }
+
+    #[test]
+    fn an_expiring_sign_in_is_renewed_without_a_secret() {
+        let (base, requests) = serve(|_| {
+            vec![
+                ok(
+                    r#"{"access_token":"gho_2","refresh_token":"ghr_2","expires_in":28800,"token_type":"bearer"}"#,
+                ),
+                ok(r#"{"error":"bad_refresh_token"}"#),
+            ]
+        });
+        let login = GitHubLogin::with_urls("cid", &base, &base);
+        let old = Renewal {
+            token: "ghr_1".into(),
+            expires_at: 1,
+        };
+        let grant = login.renew(&old).unwrap();
+        assert_eq!(
+            requests.recv().unwrap().body,
+            "client_id=cid&grant_type=refresh_token&refresh_token=ghr_1"
+        );
+        assert_eq!(grant.token, "gho_2");
+        let renewal = grant.renewal.unwrap();
+        assert_eq!(renewal.token, "ghr_2");
+        assert!(renewal.expires_at > 28_800);
+        let error = login.renew(&old).err().unwrap();
+        assert!(error.to_string().contains("bad_refresh_token"));
     }
 
     #[test]
@@ -198,9 +258,9 @@ mod tests {
             expires_in: 60,
         };
         assert!(
-            format!("{:#}", login.wait(&code, &|| false).unwrap_err())
+            format!("{:#}", login.wait(&code, &|| false).err().unwrap())
                 .contains("cancelled on GitHub")
         );
-        assert!(format!("{:#}", login.wait(&code, &|| true).unwrap_err()).contains("cancelled"));
+        assert!(format!("{:#}", login.wait(&code, &|| true).err().unwrap()).contains("cancelled"));
     }
 }

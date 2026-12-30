@@ -2,10 +2,11 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use teams_application::{
-    Credential, Hosts, Issue, PullRequest, RemoteRepo, RepoHost, ReviewComment,
+    Credential, Grant, Hosts, Issue, PullRequest, RemoteRepo, Renewal, RepoHost, ReviewComment,
 };
 use teams_domain::GitProvider;
 
+use crate::GitHubLogin;
 use crate::http::{Auth, Http, Response, check_workspace, same_origin, strip_userinfo};
 
 const BITBUCKET_API: &str = "https://api.bitbucket.org/2.0";
@@ -16,11 +17,16 @@ const MAX_PAGES: usize = 50;
 pub struct HttpHosts {
     bitbucket: String,
     github: String,
+    github_web: String,
+    github_app: String,
 }
 
 impl Default for HttpHosts {
     fn default() -> Self {
-        Self::with_urls(BITBUCKET_API, GITHUB_API)
+        Self {
+            github_web: "https://github.com".to_owned(),
+            ..Self::with_urls(BITBUCKET_API, GITHUB_API)
+        }
     }
 }
 
@@ -29,11 +35,27 @@ impl HttpHosts {
         Self {
             bitbucket: bitbucket.trim_end_matches('/').to_owned(),
             github: github.trim_end_matches('/').to_owned(),
+            github_web: github.trim_end_matches('/').to_owned(),
+            github_app: String::new(),
+        }
+    }
+
+    pub fn with_github_app(self, client_id: &str) -> Self {
+        Self {
+            github_app: client_id.to_owned(),
+            ..self
         }
     }
 }
 
 impl Hosts for HttpHosts {
+    fn renew(&self, provider: GitProvider, renewal: &Renewal) -> Result<Grant> {
+        if provider != GitProvider::GitHub {
+            bail!("{provider} sign-ins cannot be renewed");
+        }
+        GitHubLogin::with_urls(&self.github_app, &self.github_web, &self.github).renew(renewal)
+    }
+
     fn host(
         &self,
         provider: GitProvider,
@@ -569,6 +591,7 @@ mod tests {
         Credential {
             user: user.map(str::to_owned),
             token: "tok".into(),
+            renewal: None,
         }
     }
 
@@ -958,6 +981,7 @@ mod live {
                 Credential {
                     user: None,
                     token: "invalid".into(),
+                    renewal: None,
                 },
             )
             .unwrap();

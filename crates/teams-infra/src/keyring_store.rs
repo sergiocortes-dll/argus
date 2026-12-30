@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use teams_application::{Credential, Credentials};
+use teams_application::{Credential, Credentials, Renewal};
 
 #[derive(Default)]
 pub struct Keyring;
@@ -9,6 +9,10 @@ pub struct Keyring;
 struct Stored {
     user: Option<String>,
     token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    refresh_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expires_at: Option<u64>,
 }
 
 fn entry(key: &str) -> Result<keyring::Entry> {
@@ -22,6 +26,8 @@ fn encode(credential: &Credential) -> String {
     serde_json::to_string(&Stored {
         user: credential.user.clone(),
         token: credential.token.clone(),
+        refresh_token: credential.renewal.as_ref().map(|r| r.token.clone()),
+        expires_at: credential.renewal.as_ref().map(|r| r.expires_at),
     })
     .unwrap_or_default()
 }
@@ -32,6 +38,10 @@ fn decode(secret: &str) -> Result<Credential> {
     Ok(Credential {
         user: stored.user,
         token: stored.token,
+        renewal: stored
+            .refresh_token
+            .zip(stored.expires_at)
+            .map(|(token, expires_at)| Renewal { token, expires_at }),
     })
 }
 
@@ -67,8 +77,23 @@ mod tests {
         let credential = Credential {
             user: Some("me@tekus.co".into()),
             token: "a:b\"c".into(),
+            renewal: None,
         };
         assert_eq!(decode(&encode(&credential)).unwrap(), credential);
+        let expiring = Credential {
+            renewal: Some(Renewal {
+                token: "r".into(),
+                expires_at: 7,
+            }),
+            ..credential
+        };
+        assert_eq!(decode(&encode(&expiring)).unwrap(), expiring);
+        assert!(
+            decode(r#"{"user":null,"token":"t"}"#)
+                .unwrap()
+                .renewal
+                .is_none()
+        );
         assert!(decode("plain-token").is_err());
     }
 
@@ -79,6 +104,7 @@ mod tests {
         let credential = Credential {
             user: None,
             token: "tok".into(),
+            renewal: None,
         };
         Keyring.set(&key, &credential).unwrap();
         assert_eq!(Keyring.get(&key).unwrap(), Some(credential));

@@ -65,7 +65,7 @@ impl Env {
         Self {
             home,
             secrets: Secrets::Os,
-            hosts: HttpHosts::default(),
+            hosts: HttpHosts::default().with_github_app(&crate::github::client_id()),
         }
     }
 

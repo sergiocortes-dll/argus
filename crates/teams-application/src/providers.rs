@@ -1,4 +1,5 @@
 use std::fmt;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use teams_domain::{Branch, GitConnection, GitProvider, Team, TeamEvent, TeamName};
@@ -13,6 +14,27 @@ const FALLBACK_BRANCH: &str = "main";
 pub struct Credential {
     pub user: Option<String>,
     pub token: String,
+    pub renewal: Option<Renewal>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Renewal {
+    pub token: String,
+    pub expires_at: u64,
+}
+
+impl fmt::Debug for Renewal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Renewal")
+            .field("token", &"<redacted>")
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
+}
+
+pub struct Grant {
+    pub token: String,
+    pub renewal: Option<Renewal>,
 }
 
 impl fmt::Debug for Credential {
@@ -20,6 +42,7 @@ impl fmt::Debug for Credential {
         f.debug_struct("Credential")
             .field("user", &self.user)
             .field("token", &"<redacted>")
+            .field("renewal", &self.renewal)
             .finish()
     }
 }
@@ -54,6 +77,7 @@ pub trait Hosts {
         workspace: &str,
         credential: Credential,
     ) -> Result<Box<dyn RepoHost>>;
+    fn renew(&self, provider: GitProvider, renewal: &Renewal) -> Result<Grant>;
 }
 
 pub trait Credentials {
@@ -72,6 +96,7 @@ pub struct ConnectGit<'a> {
     pub workspace: &'a str,
     pub user: Option<&'a str>,
     pub token: &'a str,
+    pub renewal: Option<Renewal>,
     pub base_branch: Option<&'a str>,
 }
 
@@ -101,6 +126,7 @@ pub fn connect_git(
     let credential = Credential {
         user: user.map(str::to_owned),
         token: token.to_owned(),
+        renewal: cmd.renewal,
     };
     hosts
         .host(cmd.provider, workspace, credential.clone())?
@@ -172,7 +198,56 @@ pub fn host_for(
     let credential = credentials.get(key)?.with_context(|| {
         format!("no credential stored as {key}; connect the git provider again")
     })?;
+    let credential = fresh(git.provider, key, credential, credentials, hosts)?;
     hosts.host(git.provider, &git.workspace, credential)
+}
+
+const RENEW_BEFORE_SECS: u64 = 600;
+
+fn fresh(
+    provider: GitProvider,
+    key: &str,
+    credential: Credential,
+    credentials: &impl Credentials,
+    hosts: &impl Hosts,
+) -> Result<Credential> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    let Some(renewal) = credential
+        .renewal
+        .as_ref()
+        .filter(|renewal| renewal.expires_at <= now + RENEW_BEFORE_SECS)
+    else {
+        return Ok(credential);
+    };
+    let error = match hosts.renew(provider, renewal) {
+        Ok(grant) => {
+            let renewed = Credential {
+                user: credential.user,
+                token: grant.token,
+                renewal: grant.renewal,
+            };
+            credentials.set(key, &renewed)?;
+            return Ok(renewed);
+        }
+        Err(error) => error,
+    };
+    // A renewal token works once: another Argus may have just used it and be storing the new one.
+    for _ in 0..10 {
+        if let Some(stored) = credentials.get(key)?
+            && stored.token != credential.token
+        {
+            return Ok(stored);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if renewal.expires_at > now {
+        return Ok(credential);
+    }
+    Err(error).with_context(|| {
+        format!("the {provider} sign-in expired and was not renewed; sign in again")
+    })
 }
 
 pub fn check_connection(
@@ -277,6 +352,7 @@ mod tests {
             workspace: " tekusco ",
             user: Some("me@tekus.co"),
             token,
+            renewal: None,
             base_branch: Some("develop"),
         }
     }
@@ -336,6 +412,37 @@ mod tests {
         let mut cmd = bitbucket(&team, "secret");
         cmd.provider = GitProvider::GitLab;
         assert!(connect_git(&mut store, &credentials, &hosts, cmd).is_err());
+    }
+
+    #[test]
+    fn a_sign_in_about_to_expire_is_renewed_and_stored() {
+        let (mut store, team) = tekus();
+        let credentials = FakeCredentials::default();
+        let mut hosts = FakeHosts::with_token("old");
+        let expiring = |token: &str, expires_at| {
+            Some(Renewal {
+                token: token.into(),
+                expires_at,
+            })
+        };
+        let mut cmd = bitbucket(&team, "old");
+        cmd.renewal = expiring("r1", 1);
+        connect_git(&mut store, &credentials, &hosts, cmd).unwrap();
+        let error = check_connection(&store, &credentials, &hosts, &team).unwrap_err();
+        assert!(format!("{error:#}").contains("sign in again"));
+
+        hosts.token = "new".into();
+        hosts.renews = Some("r1".into());
+        check_connection(&store, &credentials, &hosts, &team).unwrap();
+        let key = "argus/tekus/bitbucket";
+        let stored = credentials.get(key).unwrap().unwrap();
+        assert_eq!(stored.token, "new");
+        assert_eq!(stored.user.as_deref(), Some("me@tekus.co"));
+        assert_eq!(stored.renewal, expiring("r1-next", u64::MAX));
+        assert!(!format!("{stored:?}").contains("r1"));
+
+        hosts.renews = None;
+        check_connection(&store, &credentials, &hosts, &team).unwrap();
     }
 
     #[test]

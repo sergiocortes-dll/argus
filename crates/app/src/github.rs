@@ -8,8 +8,12 @@ use crate::teams::Env;
 const CLIENT_ID: &str = "Ov23liCy0rYHEDesrk27";
 const CLIENT_ID_VAR: &str = "ARGUS_GITHUB_CLIENT_ID";
 
+pub(crate) fn client_id() -> String {
+    std::env::var(CLIENT_ID_VAR).unwrap_or_else(|_| CLIENT_ID.to_string())
+}
+
 pub(crate) fn login_app() -> Result<GitHubLogin> {
-    let id = std::env::var(CLIENT_ID_VAR).unwrap_or_else(|_| CLIENT_ID.to_string());
+    let id = client_id();
     if id.trim().is_empty() {
         bail!("GitHub sign-in is not set up in this build; connect with a token instead");
     }
@@ -24,8 +28,8 @@ pub(crate) fn finish(
     workspace: Option<&str>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<String> {
-    let token = login.wait(code, cancelled)?;
-    let user = login.login(&token)?;
+    let grant = login.wait(code, cancelled)?;
+    let user = login.login(&grant.token)?;
     let workspace = workspace
         .map(str::trim)
         .filter(|w| !w.is_empty())
@@ -41,7 +45,8 @@ pub(crate) fn finish(
             provider: GitProvider::GitHub,
             workspace: &workspace,
             user: None,
-            token: &token,
+            token: &grant.token,
+            renewal: grant.renewal,
             base_branch: None,
         },
     )?;

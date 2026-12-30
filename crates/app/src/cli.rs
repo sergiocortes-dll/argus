@@ -302,7 +302,14 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                                     &env.hosts,
                                     &name,
                                 ) {
-                                    Ok(()) => format!("token works{user}"),
+                                    Ok(()) => {
+                                        let renews = env
+                                            .secrets
+                                            .get(key)?
+                                            .is_some_and(|c| c.renewal.is_some());
+                                        let note = if renews { ", renews by itself" } else { "" };
+                                        format!("token works{user}{note}")
+                                    }
                                     Err(error) => {
                                         format!("token stored{user}, but not usable: {error:#}")
                                     }
@@ -354,6 +361,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                     workspace,
                     user: p.flags.get("--user").copied(),
                     token: &token,
+                    renewal: None,
                     base_branch: p.flags.get("--branch").copied(),
                 },
             )?;
@@ -618,6 +626,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                 &teams_application::Credential {
                     user: None,
                     token: key.trim().to_string(),
+                    renewal: None,
                 },
             )?;
             println!("Stored the API key for agent profile {profile} in the OS credential store");
