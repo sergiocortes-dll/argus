@@ -20,7 +20,7 @@ checksum = "366ffbaa4442f4684d91e2cd7c5ea7c4ed8add41959a31447066e279e432b618"
 
 [[package]]
 name = "actions"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "agent",
  "agent-infra",
@@ -39,7 +39,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "agent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "llm",
  "serde_json",
@@ -47,7 +47,7 @@ dependencies = [
 
 [[package]]
 name = "agent-infra"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "agent",
  "llm",
@@ -247,7 +247,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "actions",
  "agent",
@@ -299,7 +299,7 @@ dependencies = [
 
 [[package]]
 name = "argus-console"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "windows-sys 0.61.2",
 ]
@@ -747,7 +747,7 @@ dependencies = [
 
 [[package]]
 name = "diag"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "log",
@@ -840,7 +840,7 @@ dependencies = [
 
 [[package]]
 name = "engines"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "agent",
  "agent-infra",
@@ -1797,14 +1797,14 @@ checksum = "4744e383959f0db86ede514b809b1c53251889093803c05267acc7d4e7030d70"
 
 [[package]]
 name = "llm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "llm-infra"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anthropic",
  "llm",
@@ -2542,7 +2542,7 @@ checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
 
 [[package]]
 name = "pipelines"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "runs",
@@ -2816,7 +2816,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "render"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "diag",
@@ -2874,7 +2874,7 @@ checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
 
 [[package]]
 name = "runs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -3405,7 +3405,7 @@ dependencies = [
 
 [[package]]
 name = "teams-application"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "teams-domain",
@@ -3413,11 +3413,11 @@ dependencies = [
 
 [[package]]
 name = "teams-domain"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "teams-infra"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "keyring",
@@ -3454,7 +3454,7 @@ dependencies = [
 
 [[package]]
 name = "terminal-infra"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",

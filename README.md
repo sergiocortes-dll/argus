@@ -120,3 +120,7 @@ Defaults on Windows and Linux. On macOS most use `Cmd` instead of `Ctrl+Shift`. 
 ## Development
 
 [`PLAN.md`](PLAN.md) has the design and the roadmap; [`CLAUDE.md`](CLAUDE.md) has the working notes. `cargo test --workspace` runs the tests, `scripts/ui.sh` the interface scripts and `scripts/bench.sh` the startup and memory budgets.
+
+## License
+
+[MIT](LICENSE)
