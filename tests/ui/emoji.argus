@@ -1,0 +1,5 @@
+wait-for PS C:\
+type clear; $g = [char]0x2699; $e = [char]::ConvertFromUtf32(0x1F600); $c = [char]0x4E2D; echo ("|"+"12345678901234567890|") ("|$g$g$g$g$g$g$g$g$g$g"+"1234567890|") ("|$e$e$e$e$e"+"1234567890|") ("|$c$c$c$c$c"+"1234567890|"); echo ("do"+"ne")
+key enter
+wait-for done
+shot grid
