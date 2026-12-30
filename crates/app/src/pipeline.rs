@@ -368,6 +368,21 @@ pub(crate) fn drive(
     runs.save(state)
 }
 
+fn retry_hint(pipeline: &Pipeline, state: &State) -> String {
+    let failed = state
+        .history
+        .last()
+        .filter(|r| !r.ok)
+        .and_then(|r| pipeline.stages.iter().find(|s| s.name == r.stage));
+    match failed.and_then(|stage| stage.back.as_deref().map(|back| (stage, back))) {
+        Some((stage, back)) if stage.gate.is_none() => format!(
+            "\n  it runs {} again and, if it still fails, gives {back} new attempts to fix it",
+            stage.name
+        ),
+        _ => "\n  argus git login renews an expired git sign-in".into(),
+    }
+}
+
 pub(crate) fn report(pipeline: &Pipeline, state: &State) -> Result<()> {
     println!(
         "\npipeline run {} ({}): {:?}",
@@ -391,8 +406,9 @@ pub(crate) fn report(pipeline: &Pipeline, state: &State) -> Result<()> {
         Status::Failed | Status::Rejected => {
             if state.status == Status::Failed {
                 println!(
-                    "  fix the cause (argus git login renews a sign-in), then: argus pipeline retry {}",
-                    state.id
+                    "  fix the cause, then: argus pipeline retry {}{}",
+                    state.id,
+                    retry_hint(pipeline, state)
                 );
             }
             bail!(

@@ -22,7 +22,7 @@ gate = "Approve the plan"
 name = "implement"
 cwd = "{workdir}"
 prompt = """
-Implement this approved plan in the working folder. Add or update the tests it names, and run them if you can. Do not commit or push.
+Implement this approved plan in the working folder. Add or update the tests it names, and run them if you can: with the verify tool when you have one, since shell commands may need an approval nobody can give. Do not commit or push.
 
 Instruction: {instruction}
 
@@ -39,6 +39,7 @@ name = "verify"
 action = "verify"
 inputs = { workdir = "{workdir}" }
 optional = true
+back = "implement"
 
 [[stages]]
 name = "review"

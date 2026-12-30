@@ -34,7 +34,7 @@ name = "implement"
 role = "implementer"
 cwd = "{worktree}"
 prompt = """
-Implement ticket {task} in {repo} following the approved plan, story by story, tests first. Follow the team rules and the repository's conventions. Do not commit, push or open a PR.
+Implement ticket {task} in {repo} following the approved plan, story by story, tests first. Follow the team rules and the repository's conventions. Run the checks with the verify tool when you have one, since shell commands may need an approval nobody can give. Do not commit, push or open a PR.
 
 Plan:
 {plan.output}
@@ -49,6 +49,7 @@ name = "verify"
 action = "verify"
 inputs = { repo = "{repo}", worktree = "{worktree}" }
 optional = true
+back = "implement"
 
 [[stages]]
 name = "review"

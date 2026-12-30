@@ -9,6 +9,7 @@ struct Fake {
     prompts: Vec<(String, String, Option<PathBuf>)>,
     fail: Option<&'static str>,
     verify: Option<bool>,
+    failing_checks: u32,
     delivered: Vec<BTreeMap<String, String>>,
 }
 
@@ -44,6 +45,13 @@ impl Executor for Fake {
         inputs: &BTreeMap<String, String>,
         _: &str,
     ) -> Option<StepResult> {
+        if action == "verify" && self.failing_checks > 0 {
+            self.failing_checks -= 1;
+            return Some(StepResult {
+                output: "FAIL: test_totals".into(),
+                ..StepResult::default()
+            });
+        }
         if action == "verify" {
             return self.verify.map(|ok| StepResult {
                 ok,
@@ -317,5 +325,78 @@ fn a_run_whose_argus_died_is_retried_from_the_stage_it_was_on() {
     assert_eq!(pipelines::retry(&mut state, &pipeline).unwrap(), "the end");
     pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
     assert_eq!(state.status, Status::Done);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_failed_check_goes_back_to_the_agent_with_its_output() {
+    let (root, pipeline, store, (mut state, _claim)) = generic("check-back");
+    let mut exec = Fake {
+        verify: Some(true),
+        failing_checks: 1,
+        ..Fake::default()
+    };
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    pipelines::approve(&mut state).unwrap();
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    assert_eq!(state.waiting_on(&pipeline).unwrap().name, "review");
+    let stages: Vec<&str> = exec.prompts.iter().map(|p| p.0.as_str()).collect();
+    assert_eq!(stages, ["plan", "implement", "implement", "review"]);
+    assert!(!exec.prompts[1].1.contains("test_totals"));
+    assert!(
+        exec.prompts[2]
+            .1
+            .contains("verify failed:\nFAIL: test_totals")
+    );
+    assert!(!exec.prompts[3].1.contains("test_totals"));
+    assert_eq!(state.vars["verify.result"], "passed");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_check_that_keeps_failing_stops_and_can_be_retried() {
+    let (root, pipeline, store, (mut state, claim)) = generic("check-stop");
+    let mut exec = Fake {
+        verify: Some(true),
+        failing_checks: 4,
+        ..Fake::default()
+    };
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    pipelines::approve(&mut state).unwrap();
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    assert_eq!(state.status, Status::Failed);
+    assert_eq!(state.reason.as_deref(), Some("verify failed"));
+    assert_eq!(exec.prompts.len(), 4);
+
+    assert_eq!(pipelines::retry(&mut state, &pipeline).unwrap(), "verify");
+    exec.fail = Some("implement");
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    assert_eq!(state.reason.as_deref(), Some("implement failed"));
+    assert_eq!(
+        pipelines::retry(&mut state, &pipeline).unwrap(),
+        "implement"
+    );
+
+    state.history.pop();
+    state.next = 1;
+    store.save(&state).unwrap();
+    drop(claim);
+    let (mut state, _claim) = store.take(&state.id).unwrap();
+    assert_eq!(
+        pipelines::retry(&mut state, &pipeline).unwrap(),
+        "implement"
+    );
+    exec.fail = None;
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    assert!(
+        exec.prompts
+            .iter()
+            .rev()
+            .nth(1)
+            .unwrap()
+            .1
+            .contains("test_totals")
+    );
+    assert_eq!(state.waiting_on(&pipeline).unwrap().name, "review");
     fs::remove_dir_all(&root).unwrap();
 }

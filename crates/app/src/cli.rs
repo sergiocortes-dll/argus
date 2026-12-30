@@ -940,6 +940,8 @@ mod tests {
             status: pipelines::Status::Done,
             reason: None,
             history: Vec::new(),
+            check_failure: None,
+            sent_back: 0,
         };
         let replied = crate::pipeline::answer_review(&env, &team, &pipeline, &mut state).unwrap();
         assert_eq!(replied, 0);

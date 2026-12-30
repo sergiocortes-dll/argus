@@ -168,13 +168,13 @@ pub fn parse(name: &str, text: &str) -> Result<Pipeline> {
             _ => bail!("{label}: give either prompt (an agent stage) or action"),
         };
         if let Some(back) = &stage.back {
-            if stage.gate.is_none() {
-                bail!("{label}: back needs a gate");
+            if stage.gate.is_none() && matches!(step, Step::Agent { .. }) {
+                bail!("{label}: back needs a gate in an agent stage");
             }
             let earlier = stages
                 .iter()
                 .any(|s: &Stage| &s.name == back && matches!(s.step, Step::Agent { .. }));
-            if !earlier && back != &stage.name {
+            if !earlier && (back != &stage.name || stage.gate.is_none()) {
                 bail!("{label}: back must name this or an earlier agent stage");
             }
         }
@@ -308,6 +308,14 @@ mod tests {
             ),
             (
                 "description = 'x'\n[[stages]]\nname = 'a'\nprompt = 'p'\ngate = 'ok?'\nback = 'z'",
+                "earlier agent stage",
+            ),
+            (
+                "description = 'x'\n[[stages]]\nname = 'a'\nprompt = 'p'\nback = 'a'",
+                "needs a gate",
+            ),
+            (
+                "description = 'x'\n[[stages]]\nname = 'a'\naction = 'b'\nback = 'a'",
                 "earlier agent stage",
             ),
             (
