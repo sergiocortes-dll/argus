@@ -4,7 +4,14 @@ use std::path::Path;
 
 /// Held through the operating system, so it ends with the process that took it, even when killed.
 #[derive(Debug)]
-pub struct Lock(#[allow(dead_code)] File);
+pub struct Lock(File);
+
+// Closing is not enough on Unix: a child being started at that moment still has a copy of the file.
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
 
 impl Lock {
     pub fn take(path: &Path) -> Result<Option<Self>> {
