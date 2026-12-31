@@ -4,6 +4,7 @@ mod config;
 mod journey;
 mod report;
 
+use std::hash::BuildHasher;
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -96,7 +97,7 @@ struct Server {
 
 impl Server {
     fn start(web: &Web, dir: &Path, log: PathBuf) -> Result<Self> {
-        let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+        let port = free_port()?;
         let fixed = |text: &str| text.replace("{port}", &port.to_string());
         let mut cmd = shell(&fixed(&web.run));
         environment(&mut cmd, dir);
@@ -125,6 +126,14 @@ impl Server {
             }
             std::thread::sleep(Duration::from_millis(100));
         }
+        std::thread::sleep(Duration::from_millis(100));
+        if server.process.ended() {
+            bail!(
+                "the app closed and something else answers at {}\n{}",
+                server.url,
+                server.tail()
+            );
+        }
         Ok(server)
     }
 
@@ -134,6 +143,15 @@ impl Server {
         let lines: Vec<&str> = log.lines().collect();
         lines[lines.len().saturating_sub(20)..].join("\n")
     }
+}
+
+// Taken at random: the system hands out its free ports in order, so two checks at once would get the same one.
+fn free_port() -> Result<u16> {
+    let random = || std::hash::RandomState::new().hash_one(0) % 40_000;
+    (0..50)
+        .map(|_| 20_000 + random() as u16)
+        .find(|port| TcpListener::bind(("127.0.0.1", *port)).is_ok())
+        .context("no free port for the app")
 }
 
 fn reachable(target: &(String, u16)) -> bool {
