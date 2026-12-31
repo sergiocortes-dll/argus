@@ -239,6 +239,7 @@ Goal: the developer plans and sends one instruction; agents do the rest inside t
 
 ### Phase 14 — after v0.3.0
 - F14-1 ✅ The agent writes the title of the commit, the pull request and its comment.
+- F14-2 ✅ Argus gives the agent the titles of the recent commits, so its titles keep the repository's format.
 
 ### Later
 MCP client (`rmcp`), AI autocomplete, shareable themes, GitLab / Azure DevOps adapters.

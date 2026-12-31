@@ -11,10 +11,15 @@ struct Fake {
     verify: Option<bool>,
     failing_checks: u32,
     title_only_after: Option<usize>,
+    commits: Vec<&'static str>,
     delivered: Vec<BTreeMap<String, String>>,
 }
 
 impl Executor for Fake {
+    fn recent_commits(&self, _: &Path) -> Vec<String> {
+        self.commits.iter().map(|c| c.to_string()).collect()
+    }
+
     fn agent(
         &mut self,
         stage: &Stage,
@@ -259,6 +264,7 @@ fn a_fix_that_only_writes_a_title_keeps_the_description() {
         verify: Some(true),
         failing_checks: 1,
         title_only_after: Some(2),
+        commits: vec!["feat: add {x}", "fix: y"],
         ..Fake::default()
     };
     for _ in 0..2 {
@@ -267,6 +273,11 @@ fn a_fix_that_only_writes_a_title_keeps_the_description() {
     }
     pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
     assert_eq!(exec.delivered[0]["title"], "Add the login #3");
+    assert!(!exec.prompts[0].1.contains("fix: y"));
+    for attempt in &exec.prompts[1..3] {
+        assert!(attempt.1.contains(":\n- feat: add {x}\n- fix: y"));
+    }
+    assert!(!state.vars.contains_key("recent_commits"));
     assert!(exec.delivered[0]["body"].starts_with("Adds login\n"));
     fs::remove_dir_all(&root).unwrap();
 }

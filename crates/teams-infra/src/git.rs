@@ -9,6 +9,13 @@ use teams_domain::Branch;
 pub struct GitCli;
 
 impl GitCli {
+    pub fn recent_titles(&self, dir: &Path, limit: u32) -> Result<Vec<String>> {
+        let limit = format!("--max-count={limit}");
+        let args = ["log", "--no-merges", "--format=%s", limit.as_str()];
+        let log = self.run(Some(dir), args)?;
+        Ok(log.lines().map(str::to_owned).collect())
+    }
+
     fn run<I, S>(&self, dir: Option<&Path>, args: I) -> Result<String>
     where
         I: IntoIterator<Item = S>,
@@ -310,6 +317,8 @@ mod tests {
             .run(Some(&url), ["log", "-1", "--format=%s", "feature/new"])
             .unwrap();
         assert_eq!(pushed, "TSK-1: login");
+        assert_eq!(git.recent_titles(&fresh, 1).unwrap(), ["TSK-1: login"]);
+        assert!(git.recent_titles(&sandbox.0, 1).is_err());
 
         let existing = sandbox.0.join("worktrees").join("existing");
         git.add_worktree(

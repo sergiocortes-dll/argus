@@ -104,6 +104,12 @@ impl Exec<'_> {
 }
 
 impl Executor for Exec<'_> {
+    fn recent_commits(&self, cwd: &Path) -> Vec<String> {
+        teams_infra::GitCli
+            .recent_titles(cwd, 10)
+            .unwrap_or_default()
+    }
+
     fn agent(
         &mut self,
         stage: &Stage,
