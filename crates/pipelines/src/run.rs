@@ -429,7 +429,10 @@ pub fn advance(
             state
                 .vars
                 .insert(format!("{}.title", stage.name), title.unwrap_or_default());
-            state.vars.insert(format!("{}.pr", stage.name), text);
+            let key = format!("{}.pr", stage.name);
+            if !text.is_empty() || !state.vars.contains_key(&key) {
+                state.vars.insert(key, text);
+            }
         }
         state.vars.extend(result.set);
         state.next += 1;

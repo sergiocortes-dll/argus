@@ -35,7 +35,7 @@ Argus runs the team's checks after you and adds their result to the pull request
 <pull-request>
 </pull-request>
 The first line between them is `Title: ` and one line of at most 60 characters that says what the uncommitted changes do, in the style of the repository's recent commits; it becomes the title of the commit and of the pull request.
-After it write only what a reader of the pull request needs: what the whole change does, the choices worth knowing and its known limits. Leave out test results and notes about this session, such as what you could not run; those go before the first line."""
+The description follows on the next lines; always write it in full, also when you are only fixing an earlier attempt. It has only what a reader of the pull request needs: what the whole change does, the choices worth knowing and its known limits. Leave out test results and notes about this session, such as what you could not run; those go before the first line."""
 
 [[stages]]
 name = "verify"

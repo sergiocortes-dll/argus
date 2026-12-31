@@ -10,6 +10,7 @@ struct Fake {
     fail: Option<&'static str>,
     verify: Option<bool>,
     failing_checks: u32,
+    title_only_after: Option<usize>,
     delivered: Vec<BTreeMap<String, String>>,
 }
 
@@ -26,11 +27,16 @@ impl Executor for Fake {
             prompt.to_string(),
             cwd.map(Path::to_path_buf),
         ));
+        let text = match self.title_only_after {
+            Some(limit) if self.prompts.len() > limit => "",
+            _ => "\n\nAdds login",
+        };
         StepResult {
             ok: self.fail != Some(stage.name.as_str()),
             output: format!(
-                "{} output #{}\n<pull-request>\nTitle: Add the login\n\nAdds login\n</pull-request>",
+                "{} output #{}\n<pull-request>\nTitle: Add the login #{}{text}\n</pull-request>",
                 stage.name,
+                self.prompts.len(),
                 self.prompts.len()
             ),
             run: Some(format!("{parent}-{}", self.prompts.len())),
@@ -242,7 +248,26 @@ fn a_failed_delivery_is_retried_alone_and_reports_the_checks() {
         exec.delivered[1]["body"].trim(),
         "Adds login\n\nChecks (verify): passed"
     );
-    assert_eq!(exec.delivered[1]["title"], "Add the login");
+    assert_eq!(exec.delivered[1]["title"], "Add the login #2");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_fix_that_only_writes_a_title_keeps_the_description() {
+    let (root, pipeline, store, (mut state, _claim)) = generic("title-only");
+    let mut exec = Fake {
+        verify: Some(true),
+        failing_checks: 1,
+        title_only_after: Some(2),
+        ..Fake::default()
+    };
+    for _ in 0..2 {
+        pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+        pipelines::approve(&mut state).unwrap();
+    }
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    assert_eq!(exec.delivered[0]["title"], "Add the login #3");
+    assert!(exec.delivered[0]["body"].starts_with("Adds login\n"));
     fs::remove_dir_all(&root).unwrap();
 }
 
