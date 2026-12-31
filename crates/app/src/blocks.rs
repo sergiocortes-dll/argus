@@ -30,6 +30,7 @@ pub(crate) fn block_quads(
                 w: area.w,
                 h: m.divider,
                 color: SEPARATOR,
+                radius: 0.0,
             });
         }
         let color = if selected == Some(span.id) {
@@ -51,6 +52,7 @@ pub(crate) fn block_quads(
             w: bar,
             h: (last - first + 1) as f32 * m.cell.height,
             color,
+            radius: 0.0,
         });
     }
 }

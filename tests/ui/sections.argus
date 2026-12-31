@@ -1,0 +1,109 @@
+wait-for PS C:\
+cli team new acme
+cli repo add . --name argus
+cli task new TSK-1 Fix search --type fix
+cli worktree new TSK-1 argus
+click-text Work
+wait-for TSK-1  Fix search
+expect argus · fix/TSK-1-fix-search
+expect base branch
+expect Connect a git provider
+shot work
+click-text New task
+expect Such as TSK-12
+click-text Create
+expect Write a short title
+type TSK-1
+key enter
+type Add totals to the report
+click-text Create
+expect task TSK-1 already exists
+click-text TSK-1
+key end
+key backspace
+type 2
+click-text fix
+shot task
+key ctrl+enter
+wait-for TSK-2  Add totals to the report
+expect argus · fix/TSK-2-add-totals-to-the-report
+key 3
+wait-for No pipelines yet
+shot pipelines-empty
+click-text Add the generic pipeline
+wait-for generic: Plan, build and review
+expect plan (you approve)
+shot pipelines
+key 2
+wait-for Start work
+click-text Start work
+wait-for Where?
+expect TSK-1
+shot start
+click-text TSK-2 · argus
+expect TSK-2
+click-text Start
+expect Write what should be done
+key escape
+wait-for TSK-2  Add totals to the report
+click-text Agents
+wait-for claude · Anthropic API
+expect Works on generic / plan
+expect No agent has worked
+shot agents
+click-text Talk to the agent
+wait-for Esc closes
+shot agent-chat
+key escape
+expect Recent runs
+click-text Docs
+wait-for ARGUS.md
+expect README.md
+expect pipelines/generic.toml
+shot docs
+click-text README.md
+wait-for GPU-rendered
+shot doc
+wheel -5
+shot doc-scrolled
+key escape
+wait-for pipelines/generic.toml
+key ctrl+shift+o
+expect Teams ›
+expect acme
+shot panel
+click-text ● acme
+wait-for Docs
+expect-not Teams ›
+key ctrl+shift+h
+expect-not Rules, pipelines and guides
+key ctrl+shift+h
+wait-for No runs yet
+resize 700 420
+shot small-home
+click-text Work
+wait-for TSK-2
+shot small-work
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+shot small-focus
+key enter
+resize 1200 720
+key ctrl+shift+b
+expect-not Pipelines
+key ctrl+shift+b
+expect Pipelines
+resize 700 420
+click-text Terminal
+wait 300
+shot small-terminal
+click-text Docs
+wait-for README.md
+click-text README.md
+wait-for GPU-rendered
+shot small-doc

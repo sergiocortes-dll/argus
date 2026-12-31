@@ -12,6 +12,10 @@ pub(crate) struct Preedit {
 }
 
 impl Preedit {
+    pub(crate) fn text(&self) -> &str {
+        &self.text
+    }
+
     pub(crate) fn new(text: impl Into<String>, cursor: Option<usize>) -> Self {
         let text = text.into();
         Self { text, cursor }
@@ -77,6 +81,10 @@ impl App {
     fn type_text(&mut self, text: &str) {
         if self.panel.is_some() {
             self.panel_type(text);
+            return;
+        }
+        if self.on_page() {
+            self.form_type(text);
             return;
         }
         if self.search.is_some() {

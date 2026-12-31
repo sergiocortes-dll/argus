@@ -118,7 +118,9 @@ mod tests {
     use super::*;
 
     fn home(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("argus-store-{name}-{}", std::process::id()))
+        let dir = std::env::temp_dir().join(format!("argus-store-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
     }
 
     fn create(store: &mut FsTeamStore, name: &str, root: Option<&Path>) -> Result<PathBuf> {

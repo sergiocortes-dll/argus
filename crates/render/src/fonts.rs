@@ -11,6 +11,13 @@ const MONOSPACE: &[&str] = &["SF Mono", "Menlo", "Monaco"];
 const MONOSPACE: &[&str] = &["DejaVu Sans Mono", "Noto Sans Mono", "Liberation Mono"];
 
 #[cfg(windows)]
+const SANS: &[&str] = &["Segoe UI", "Arial"];
+#[cfg(target_os = "macos")]
+const SANS: &[&str] = &["SF Pro Text", "Helvetica Neue", "Helvetica", "Arial"];
+#[cfg(not(any(windows, target_os = "macos")))]
+const SANS: &[&str] = &["Inter", "Noto Sans", "DejaVu Sans", "Liberation Sans"];
+
+#[cfg(windows)]
 const CURATED: &[&str] = &[
     "CascadiaMono.ttf",
     "consola.ttf",
@@ -18,6 +25,7 @@ const CURATED: &[&str] = &[
     "consolai.ttf",
     "consolaz.ttf",
     "segoeui.ttf",
+    "segoeuib.ttf",
     "seguiemj.ttf",
     "seguisym.ttf",
     "seguihis.ttf",
@@ -39,6 +47,9 @@ pub(crate) fn font_system(family: Option<&str>) -> (FontSystem, bool) {
     }
     if let Some(mono) = MONOSPACE.iter().find(|f| has_family(&db, f)) {
         db.set_monospace_family(*mono);
+    }
+    if let Some(sans) = SANS.iter().find(|f| has_family(&db, f)) {
+        db.set_sans_serif_family(*sans);
     }
     log::info!("fonts loaded: {} faces", db.len());
     let locale = sys_locale::get_locale().unwrap_or_else(|| "en-US".to_owned());

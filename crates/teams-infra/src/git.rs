@@ -8,7 +8,43 @@ use teams_domain::Branch;
 
 pub struct GitCli;
 
+const MAX_NEW_FILE: u64 = 200_000;
+
+fn added_file(dir: &Path, name: &str) -> String {
+    let path = dir.join(name);
+    let header = format!("diff --git a/{name} b/{name}\nnew file\n");
+    let small = path
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.len() <= MAX_NEW_FILE);
+    match std::fs::read_to_string(&path) {
+        Ok(text) if small => {
+            let body: String = text.lines().map(|line| format!("+{line}\n")).collect();
+            format!("{header}@@ +1,{} @@\n{body}", text.lines().count())
+        }
+        _ => format!("{header}(binary or large file, not shown)\n"),
+    }
+}
+
 impl GitCli {
+    pub fn changes(&self, dir: &Path) -> Result<String> {
+        let diff = [
+            "diff",
+            "HEAD",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+        ];
+        let mut text = self.run(Some(dir), diff)?;
+        let new = ["ls-files", "--others", "--exclude-standard", "-z"];
+        for name in self.run(Some(dir), new)?.split('\0') {
+            if !name.is_empty() {
+                text.push('\n');
+                text.push_str(&added_file(dir, name));
+            }
+        }
+        Ok(text)
+    }
+
     pub fn recent_titles(&self, dir: &Path, limit: u32) -> Result<Vec<String>> {
         let limit = format!("--max-count={limit}");
         let args = ["log", "--no-merges", "--format=%s", limit.as_str()];
@@ -308,6 +344,8 @@ mod tests {
             .unwrap();
         std::fs::write(fresh.join("login.rs"), "fn login() {}\n").unwrap();
         assert!(git.has_changes(&fresh).unwrap());
+        let changes = git.changes(&fresh).unwrap();
+        assert!(changes.contains("b/login.rs\nnew file\n@@ +1,1 @@\n+fn login() {}"));
         git.commit_all(&fresh, "TSK-1: login", "body").unwrap();
         assert!(!git.has_changes(&fresh).unwrap());
         assert_eq!(git.commits_ahead(&fresh, &develop).unwrap(), 1);

@@ -8,11 +8,15 @@ struct Instance {
     @location(0) pos: vec2<f32>,
     @location(1) size: vec2<f32>,
     @location(2) color: vec4<f32>,
+    @location(3) radius: f32,
 };
 
 struct VertexOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) color: vec4<f32>,
+    @location(1) from_center: vec2<f32>,
+    @location(2) half_size: vec2<f32>,
+    @location(3) radius: f32,
 };
 
 @vertex
@@ -20,12 +24,19 @@ fn vs(@builtin(vertex_index) index: u32, rect: Instance) -> VertexOut {
     let corner = vec2<f32>(f32(index & 1u), f32((index >> 1u) & 1u));
     let px = rect.pos + corner * rect.size;
     let ndc = vec2<f32>(px.x / screen.size.x * 2.0 - 1.0, 1.0 - px.y / screen.size.y * 2.0);
-    return VertexOut(vec4<f32>(ndc, 0.0, 1.0), rect.color);
+    let half_size = rect.size * 0.5;
+    return VertexOut(vec4<f32>(ndc, 0.0, 1.0), rect.color, (corner - 0.5) * rect.size, half_size, rect.radius);
 }
 
 @fragment
 fn fs(input: VertexOut) -> @location(0) vec4<f32> {
-    return input.color;
+    if input.radius <= 0.0 {
+        return input.color;
+    }
+    let radius = min(input.radius, min(input.half_size.x, input.half_size.y));
+    let q = abs(input.from_center) - input.half_size + radius;
+    let distance = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+    return vec4<f32>(input.color.rgb, input.color.a * clamp(0.5 - distance, 0.0, 1.0));
 }
 ";
 
@@ -35,12 +46,19 @@ pub(crate) struct Rect {
     pub pos: [f32; 2],
     pub size: [f32; 2],
     pub color: [f32; 4],
+    pub radius: f32,
 }
 
 fn encode(rects: &[Rect], out: &mut Vec<u8>) {
     out.clear();
     for r in rects {
-        for v in r.pos.iter().chain(&r.size).chain(&r.color) {
+        for v in r
+            .pos
+            .iter()
+            .chain(&r.size)
+            .chain(&r.color)
+            .chain([&r.radius])
+        {
             out.extend_from_slice(&v.to_ne_bytes());
         }
     }
@@ -94,7 +112,9 @@ impl RectRenderer {
             bind_group_layouts: &[Some(&bind_layout)],
             immediate_size: 0,
         });
-        let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4];
+        let attributes = wgpu::vertex_attr_array![
+            0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32
+        ];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("rects"),
             layout: Some(&layout),

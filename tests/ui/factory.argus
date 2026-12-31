@@ -1,0 +1,84 @@
+wait-for PS C:\
+key ctrl+shift+h
+wait-for Welcome to Argus
+shot welcome
+click-text Choose or create a team
+type acme
+key enter
+wait-for No runs yet
+expect Nothing is waiting for you.
+shot empty
+key 6
+expect-not No runs yet
+type cd '{home}/teams/acme'
+key enter
+wait-blocks 1
+type 'actions','pipelines','rules' | ForEach-Object { New-Item -ItemType Directory -Force $_ | Out-Null }; Set-Content rules/git.md "# Git rules`n`nUse **short** titles.`n`n- One idea per commit`n- Run ``cargo test`` first"
+key enter
+wait-blocks 2
+type Set-Content actions/draft.ps1 'Write-Output "wrote the draft"; Copy-Item "$env:ARGUS_INPUT_FROM" "$env:ARGUS_INPUT_TO/screen.png"'; Set-Content actions/draft.toml "description = 'Draft it'`nrun = 'draft.ps1'`n[[inputs]]`nname = 'from'`n[[inputs]]`nname = 'to'"
+key enter
+wait-blocks 3
+type Set-Content actions/check.ps1 '1..60 | ForEach-Object { "test $_ passed" }; Write-Output "said: $env:ARGUS_INPUT_TEXT"'; Set-Content actions/check.toml "description = 'Run the tests'`nrun = 'check.ps1'`n[[inputs]]`nname = 'text'"
+key enter
+wait-blocks 4
+type Set-Content pipelines/demo.toml "description = 'Draft, check and deliver'`n[[stages]]`nname = 'draft'`naction = 'draft'`ninputs = { from = '{cwd}/assets/argus-256.png', to = '{evidence}' }`n[[stages]]`nname = 'check'`naction = 'check'`ninputs = { text = '{instruction} {feedback?}' }`ngate = 'Approve the draft'`n[[stages]]`nname = 'finish'`naction = 'check'`ninputs = { text = 'the end' }"
+key enter
+wait-blocks 5
+key ctrl+shift+h
+click-text New work
+wait-for What should be done?
+type Build a small page
+key enter
+type with two lines
+shot form
+click-text Start
+wait-for Approve the draft
+wait-for test 1 passed
+expect with two lines
+expect ● check
+shot run
+key right
+wait-for screen.png
+key left
+key ctrl+shift+c
+key right
+shot pictures
+click-text ‹ Home
+wait-for Waiting for you
+expect 1 run is waiting for you.
+shot waiting
+click-text Approve the draft
+wait-for Reject
+click-text Reject
+expect the run ends here
+key ctrl+enter
+expect Write the reason first
+type Too plain
+shot reject
+key escape
+expect-not the run ends here
+click-text Approve
+wait-for ✓ finish
+shot done
+key end
+expect said: the end
+key escape
+wait-for Recent
+shot recent
+click-text New work
+type Another one
+key ctrl+enter
+wait-for Reject
+key tab
+key tab
+key tab
+key enter
+expect the run ends here
+key escape
+expect-not the run ends here
+click-text Reject
+type Too plain
+click-text Reject
+wait-for check was rejected: Too plain
+shot rejected

@@ -73,11 +73,21 @@ impl App {
     }
 
     pub(crate) fn create_task(&mut self, id: &str, title: &str, kind: &str) {
-        let kind = if kind.is_empty() { DEFAULT_KIND } else { kind };
-        if let Err(error) = TaskKind::new(kind) {
-            return self.panel_error(format!("{error:#}"));
+        match self.open_new_task(id, title, kind) {
+            Ok(()) => self.pick_repository(id, Some(format!("Opened {id}: where will you work?"))),
+            Err(error) => self.panel_error(error),
         }
-        let opened = self.with_store(|store, team| {
+    }
+
+    pub(crate) fn open_new_task(
+        &mut self,
+        id: &str,
+        title: &str,
+        kind: &str,
+    ) -> Result<(), String> {
+        let kind = if kind.is_empty() { DEFAULT_KIND } else { kind };
+        TaskKind::new(kind).map_err(|error| format!("{error:#}"))?;
+        self.with_store(|store, team| {
             let task = OpenTask {
                 team,
                 id,
@@ -86,11 +96,8 @@ impl App {
                 sprint: None,
             };
             open_task(store, task).map(drop)
-        });
-        match opened {
-            Ok(()) => self.pick_repository(id, Some(format!("Opened {id}: where will you work?"))),
-            Err(error) => self.panel_error(format!("{error:#}")),
-        }
+        })
+        .map_err(|error| format!("{error:#}"))
     }
 
     pub(crate) fn pick_repository(&mut self, task: &str, note: Option<String>) {

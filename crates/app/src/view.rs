@@ -33,28 +33,22 @@ pub(crate) struct WindowLayout {
     pub content: Area,
 }
 
-pub(crate) fn split_window(
-    width: u32,
-    height: u32,
-    tabs: usize,
-    status: bool,
-    m: Metrics,
-) -> WindowLayout {
-    let (w, h) = (width as f32, height as f32);
-    let inner_w = (w - 2.0 * m.pad).max(0.0);
+pub(crate) fn split_window(window: Area, tabs: usize, status: bool, m: Metrics) -> WindowLayout {
+    let left = window.x;
+    let inner_w = (window.w - 2.0 * m.pad).max(0.0);
     let row = |y| Area {
-        x: m.pad,
+        x: left + m.pad,
         y,
         w: inner_w,
         h: m.cell.height,
     };
-    let mut top = m.pad;
+    let mut top = window.y + m.pad;
     let bar = (tabs >= 2).then(|| {
         let bar = row(top);
         top += m.cell.height + m.pad;
         bar
     });
-    let mut bottom = h - m.pad;
+    let mut bottom = window.y + window.h - m.pad;
     let status = status.then(|| {
         bottom -= m.cell.height;
         let status = row(bottom);
@@ -65,7 +59,7 @@ pub(crate) fn split_window(
         bar,
         status,
         content: Area {
-            x: m.pad,
+            x: left + m.pad,
             y: top,
             w: inner_w,
             h: (bottom - top).max(0.0),
@@ -87,6 +81,7 @@ pub(crate) fn divider(axis: Axis, gap: Area, thickness: f32) -> Quad {
             w: thickness,
             h: gap.h,
             color: DIVIDER,
+            radius: 0.0,
         },
         Axis::Vertical => Quad {
             x: gap.x,
@@ -94,6 +89,7 @@ pub(crate) fn divider(axis: Axis, gap: Area, thickness: f32) -> Quad {
             w: gap.w,
             h: thickness,
             color: DIVIDER,
+            radius: 0.0,
         },
     }
 }
@@ -177,6 +173,15 @@ pub(crate) fn cell(ch: char, fg: [u8; 3], bg: [u8; 3], bold: bool) -> GridCell {
 mod tests {
     use super::*;
 
+    fn window(x: f32, y: f32) -> Area {
+        Area {
+            x,
+            y,
+            w: 400.0 - x,
+            h: 300.0 - y,
+        }
+    }
+
     const CELL: CellSize = CellSize {
         width: 10.0,
         height: 20.0,
@@ -185,7 +190,7 @@ mod tests {
     #[test]
     fn tab_bar_appears_with_a_second_tab() {
         let m = Metrics::new(CELL, 1.0);
-        let layout = split_window(400, 300, 1, false, m);
+        let layout = split_window(window(0.0, 0.0), 1, false, m);
         assert!(layout.bar.is_none() && layout.status.is_none());
         assert_eq!(
             layout.content,
@@ -196,7 +201,7 @@ mod tests {
                 h: 284.0
             }
         );
-        let layout = split_window(400, 300, 2, false, m);
+        let layout = split_window(window(0.0, 0.0), 2, false, m);
         assert_eq!(layout.bar.unwrap().h, 20.0);
         assert_eq!(layout.content.y, 36.0);
         assert_eq!(layout.content.h, 256.0);
@@ -205,7 +210,10 @@ mod tests {
     #[test]
     fn status_bar_takes_the_bottom_row() {
         let m = Metrics::new(CELL, 1.0);
-        let layout = split_window(400, 300, 2, true, m);
+        let beside = split_window(window(100.0, 40.0), 2, true, m);
+        assert_eq!((beside.content.x, beside.content.w), (108.0, 284.0));
+        assert_eq!(beside.bar.unwrap().y, 48.0);
+        let layout = split_window(window(0.0, 0.0), 2, true, m);
         assert_eq!(layout.status.unwrap().y, 272.0);
         assert_eq!(layout.content.h, 228.0);
         let mut cells = Vec::new();

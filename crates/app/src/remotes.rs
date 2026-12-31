@@ -245,6 +245,22 @@ impl App {
         {
             log::error!("teams: {e:#}");
         }
+        self.refresh_factory();
+        let job = match job {
+            Job::Pipeline(result) if self.on_page() => {
+                if let Err(error) = *result {
+                    self.factory.notice = Some(error);
+                }
+                return self.pacer.mark_dirty();
+            }
+            Job::PipelineReopened(result) if self.on_page() => {
+                return self.pipeline_reopened(*result);
+            }
+            Job::Worktree(result) if self.on_page() && self.panel.is_none() => {
+                return self.task_ready(result);
+            }
+            job => job,
+        };
         let Some(panel) = self.panel.as_mut().filter(|p| p.job == Some(id)) else {
             return;
         };

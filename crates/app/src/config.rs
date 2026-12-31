@@ -10,8 +10,23 @@ use terminal_infra::{Palette, PaletteSlot, ShellCommand};
 
 use crate::shortcuts::Keymap;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Start {
+    #[default]
+    Home,
+    Terminal,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct AppSection {
+    start: Start,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Settings {
+    pub start: Start,
     pub font: FontConfig,
     pub palette: Palette,
     pub shell: ShellCommand,
@@ -74,6 +89,7 @@ impl Default for Settings {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct File {
+    app: AppSection,
     font: FontSection,
     theme: ThemeSection,
     shell: ShellSection,
@@ -226,6 +242,7 @@ impl File {
         let agent = self.agent.resolve()?;
 
         Ok(Settings {
+            start: self.app.start,
             agent,
             font,
             palette,

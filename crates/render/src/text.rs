@@ -6,6 +6,7 @@ use glyphon::{
     SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight, Wrap,
 };
 
+use crate::labels::{Label, Labels};
 use crate::{GridCell, GridPlacement};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -129,6 +130,7 @@ pub(crate) struct TextGrid {
     renderer: TextRenderer,
     rows: Vec<Row>,
     glyphs: Glyphs,
+    labels: Labels,
     font: FontConfig,
     scale: f32,
     cell: CellSize,
@@ -170,6 +172,7 @@ impl TextGrid {
             renderer,
             rows: Vec::new(),
             glyphs: Glyphs::default(),
+            labels: Labels::default(),
             font,
             scale,
             cell,
@@ -208,17 +211,55 @@ impl TextGrid {
     fn forget_text(&mut self) {
         self.rows.clear();
         self.glyphs.0.clear();
+        self.labels.clear();
+    }
+
+    pub(crate) fn measure(&mut self, label: &Label) -> (f32, f32) {
+        let family = self.font.family.as_deref();
+        self.labels.shape(&mut self.font_system, family, label)
+    }
+
+    pub(crate) fn caret(&mut self, label: &Label, at: usize) -> (f32, f32) {
+        self.measure(label);
+        self.labels.caret(label, at)
+    }
+
+    pub(crate) fn offset_at(&mut self, label: &Label, x: f32, y: f32) -> usize {
+        self.measure(label);
+        self.labels.offset_at(label, x, y)
+    }
+
+    pub(crate) fn fit(&mut self, label: &mut Label) {
+        self.measure(label);
+        let room = label.width - label.size * 0.8;
+        if self.labels.cut(label, label.width).is_none() {
+            return;
+        }
+        let mut left = self.labels.cut(label, room).unwrap_or(0);
+        label.spans.retain_mut(|span| {
+            let keep = left.min(span.text.len());
+            left -= keep;
+            span.text.truncate(keep);
+            keep > 0
+        });
+        if let Some(last) = label.spans.last_mut() {
+            last.text.truncate(last.text.trim_end().len());
+            last.text.push('…');
+        }
     }
 
     pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        width: u32,
-        height: u32,
+        (width, height): (u32, u32),
         cells: &[GridCell],
         grids: &[GridPlacement],
+        labels: &[Label],
     ) -> anyhow::Result<()> {
+        for label in labels {
+            self.measure(label);
+        }
         self.viewport.update(queue, Resolution { width, height });
         if self.glyphs.0.len() > MAX_GLYPHS {
             self.forget_text();
@@ -303,6 +344,12 @@ impl TextGrid {
                 .filter_map(move |glyph| glyphs.area(glyph, cell, grid.x, top, bounds));
             std::iter::once(text).chain(loose)
         });
+        let shaped = &self.labels;
+        let areas = areas.chain(
+            labels
+                .iter()
+                .filter_map(|label| shaped.area(label, width, height)),
+        );
         self.renderer.prepare(
             device,
             queue,
@@ -322,6 +369,7 @@ impl TextGrid {
 
     pub(crate) fn trim(&mut self) {
         self.atlas.trim();
+        self.labels.trim();
     }
 }
 

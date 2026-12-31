@@ -79,6 +79,11 @@ pub(crate) struct Panel {
     pub job: Option<u64>,
 }
 
+fn placement(cols: usize, rows: usize, lines: usize) -> (usize, usize, usize) {
+    let width = WIDTH.min(cols.saturating_sub(2)).max(1).min(cols);
+    ((cols - width) / 2, rows.saturating_sub(lines) / 3, width)
+}
+
 impl Panel {
     pub(crate) fn new(title: &'static str, empty: impl Into<String>) -> Self {
         Self {
@@ -125,6 +130,27 @@ impl Panel {
         visible
     }
 
+    // What is at a cell: nothing, the panel, or one of its entries.
+    pub(crate) fn at(
+        &self,
+        cols: usize,
+        rows: usize,
+        col: usize,
+        row: usize,
+    ) -> Option<Option<usize>> {
+        let count = self.visible().len();
+        let first = self.selected.saturating_sub(MAX_ROWS - 1);
+        let shown = (count - first.min(count)).min(MAX_ROWS);
+        let extra = usize::from(self.note.is_some()) + usize::from(self.error.is_some());
+        let lines = 1 + shown.max(1) + extra;
+        let (left, top, width) = placement(cols, rows, lines);
+        if !(left..left + width).contains(&col) || !(top..top + lines).contains(&row) {
+            return None;
+        }
+        let index = (row - top).checked_sub(1).filter(|i| *i < shown);
+        Some(index.filter(|_| self.prompt.is_none()).map(|i| first + i))
+    }
+
     pub(crate) fn draw(&self, cells: &mut [GridCell], cols: usize, rows: usize) {
         let visible = self.visible();
         let typed = match &self.prompt {
@@ -155,9 +181,7 @@ impl Panel {
         if let Some(error) = &self.error {
             lines.push((format!(" {error}"), ERROR_FG, TAB_BG, false));
         }
-        let width = WIDTH.min(cols.saturating_sub(2)).max(1).min(cols);
-        let left = (cols - width) / 2;
-        let top = rows.saturating_sub(lines.len()) / 3;
+        let (left, top, width) = placement(cols, rows, lines.len());
         for (offset, (text, fg, bg, bold)) in lines.iter().enumerate() {
             let row = top + offset;
             if row >= rows {
@@ -225,10 +249,16 @@ impl App {
     }
 
     pub(crate) fn panel_error(&mut self, error: String) {
+        let on_page = self.on_page();
         if let Some(panel) = &mut self.panel {
             panel.error = Some(error);
-            self.pacer.mark_dirty();
+        } else if let Some(form) = self.factory.form.as_mut().filter(|_| on_page) {
+            form.busy = None;
+            form.error = Some(error);
+        } else if on_page {
+            self.factory.notice = Some(error);
         }
+        self.pacer.mark_dirty();
     }
 }
 
@@ -252,6 +282,11 @@ mod tests {
             entry("tekus", Pick::Team("tekus".into())),
             entry("personal", Pick::Team("personal".into())),
         ];
+        assert_eq!(panel.at(100, 30, 50, 9), Some(None));
+        assert_eq!(panel.at(100, 30, 50, 10), Some(Some(0)));
+        assert_eq!(panel.at(100, 30, 50, 11), Some(Some(1)));
+        assert_eq!(panel.at(100, 30, 50, 12), None);
+        assert_eq!(panel.at(100, 30, 5, 10), None);
         panel.filter = "TEK".into();
         let visible = panel.visible();
         assert_eq!(visible[0].1, Pick::Team("tekus".into()));

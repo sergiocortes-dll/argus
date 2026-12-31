@@ -2,7 +2,7 @@ mod definition;
 mod run;
 mod template;
 
-pub use definition::{Input, Pipeline, Stage, Step, discover, find, pipelines_dir};
+pub use definition::{Input, Pipeline, Stage, Step, discover, find, parse, pipelines_dir};
 pub use run::{
     Claim, Executor, Record, RunStore, State, Status, StepResult, advance, approve, reject, reopen,
     retry, start,

@@ -50,6 +50,17 @@ impl State {
             .flatten()
             .and_then(|i| pipeline.stages.get(i))
     }
+
+    pub fn folder(&self, pipeline: &Pipeline) -> Option<PathBuf> {
+        pipeline
+            .stages
+            .iter()
+            .rev()
+            .filter_map(|stage| stage.cwd.as_deref())
+            .find_map(|cwd| render(cwd, &self.vars).ok())
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_dir())
+    }
 }
 
 #[derive(Debug, Default)]
@@ -101,6 +112,11 @@ impl RunStore {
         Self {
             dir: crate::pipelines_dir(team_root).join("runs"),
         }
+    }
+
+    // Where the stages of a run leave its screenshots.
+    pub fn evidence_dir(&self, id: &str) -> Result<PathBuf> {
+        Ok(self.path(id)?.with_extension(""))
     }
 
     fn path(&self, id: &str) -> Result<PathBuf> {
@@ -223,8 +239,15 @@ pub fn start(
         team_root.to_string_lossy().replace('\\', "/"),
     );
     vars.insert("pipeline".into(), pipeline.name.clone());
+    let id = store.new_id();
+    let evidence = store.evidence_dir(&id)?;
+    fs::create_dir_all(&evidence)?;
+    vars.insert(
+        "evidence".into(),
+        evidence.to_string_lossy().replace('\\', "/"),
+    );
     let state = State {
-        id: store.new_id(),
+        id,
         pipeline: pipeline.name.clone(),
         instruction: instruction.to_string(),
         vars,
@@ -281,7 +304,10 @@ pub fn reject(state: &mut State, pipeline: &Pipeline, feedback: Option<&str>) ->
         }
         _ => {
             state.status = Status::Rejected;
-            state.reason = Some(format!("{} was rejected", stage.name));
+            state.reason = Some(match feedback.map(str::trim).filter(|f| !f.is_empty()) {
+                Some(why) => format!("{} was rejected: {why}", stage.name),
+                None => format!("{} was rejected", stage.name),
+            });
         }
     }
     Ok(())

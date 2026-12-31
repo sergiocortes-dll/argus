@@ -23,6 +23,7 @@ pub(crate) struct Pointer {
     clicks: Clicks,
     wheel_pixels: f64,
     swallow_release: bool,
+    over_hit: bool,
 }
 
 impl Pointer {
@@ -79,8 +80,58 @@ impl Clicks {
 }
 
 impl App {
+    // Presses on an open panel; over a page also on the agent and outside of the panel.
+    fn press_overlay(&mut self, button: MouseButton) -> bool {
+        let (x, y) = self.pointer_xy();
+        let Some(m) = self.metrics() else {
+            return false;
+        };
+        let page = self.on_page();
+        let agent = page && self.agent_open();
+        let Some(area) = self.overlay_area(m).filter(|area| area.contains(x, y)) else {
+            return false;
+        };
+        let Some(panel) = &mut self.panel else {
+            return agent;
+        };
+        let (cols, rows) = crate::view::grid_size(area, m.cell);
+        let col = ((x - area.x) / m.cell.width) as usize;
+        let row = ((y - area.y) / m.cell.height) as usize;
+        match panel.at(cols, rows, col, row) {
+            Some(Some(index)) if button == MouseButton::Left => {
+                panel.selected = index;
+                self.panel_key(&Key::Named(NamedKey::Enter));
+            }
+            Some(_) => {}
+            None if page => self.panel = None,
+            None => return false,
+        }
+        self.pacer.mark_dirty();
+        true
+    }
+
+    fn wheel_overlay(&mut self, lines: i32) -> bool {
+        let (up, down) = match (&self.panel, self.on_page() && self.agent_open()) {
+            (Some(_), _) => (NamedKey::Up, NamedKey::Down),
+            (None, true) => (NamedKey::PageUp, NamedKey::PageDown),
+            (None, false) => return false,
+        };
+        let key = Key::Named(if lines > 0 { up } else { down });
+        if self.panel.is_some() {
+            self.panel_key(&key);
+        } else {
+            self.agent_key(&key);
+        }
+        true
+    }
+
     pub(crate) fn on_cursor_moved(&mut self, position: PhysicalPosition<f64>) {
         self.pointer.position = position;
+        let over = self.over_spot();
+        if over || self.on_page() || std::mem::replace(&mut self.pointer.over_hit, over) {
+            self.pointer.over_hit = over;
+            self.pacer.mark_dirty();
+        }
         self.refresh_link_hover();
         let Some(pane) = self.pointer.captured().or_else(|| self.pane_at_pointer()) else {
             return;
@@ -128,6 +179,13 @@ impl App {
     }
 
     fn on_press(&mut self, button: MouseButton) {
+        if self.press_overlay(button) || button == MouseButton::Left && self.press_spot() {
+            self.pointer.swallow_release = true;
+            return;
+        }
+        if self.on_page() {
+            return;
+        }
         if let Some(index) = self.tab_at_pointer() {
             if button == MouseButton::Left && self.workspace.select(index) {
                 self.relayout();
@@ -227,6 +285,13 @@ impl App {
         if lines == 0 {
             return;
         }
+        if self.wheel_overlay(lines) {
+            return;
+        }
+        if self.on_page() {
+            self.scroll_page(-lines as f32 * self.settings.font.size * self.scale * 1.5);
+            return;
+        }
         let Some(pane) = self.pane_at_pointer() else {
             return;
         };
@@ -264,7 +329,7 @@ impl App {
         }
     }
 
-    fn pointer_xy(&self) -> (f32, f32) {
+    pub(crate) fn pointer_xy(&self) -> (f32, f32) {
         (
             self.pointer.position.x as f32,
             self.pointer.position.y as f32,
@@ -280,6 +345,9 @@ impl App {
     }
 
     pub(crate) fn pane_at_pointer(&self) -> Option<PaneId> {
+        if self.on_page() {
+            return None;
+        }
         let (x, y) = self.pointer_xy();
         self.view
             .panes
@@ -289,6 +357,9 @@ impl App {
     }
 
     fn tab_at_pointer(&self) -> Option<usize> {
+        if self.on_page() {
+            return None;
+        }
         let bar = self.view.bar?;
         let (x, y) = self.pointer_xy();
         if !bar.contains(x, y) {

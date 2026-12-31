@@ -11,6 +11,7 @@ use teams_domain::{TaskStatus, Team, TeamName};
 use teams_infra::{FsTeamStore, HttpHosts, Keyring};
 
 use crate::App;
+use crate::factory::Screen;
 use crate::follow::Target;
 use crate::panel::{Entry, Panel, Pick};
 use crate::work_ui::free_repositories;
@@ -288,6 +289,7 @@ impl App {
                     return self.panel_error(format!("{} does not exist", dir.display()));
                 }
                 self.panel = None;
+                self.show_screen(Screen::Terminal);
                 if self.new_tab_in(Some(dir)) {
                     self.relayout();
                 }
@@ -301,6 +303,8 @@ impl App {
             return self.panel_error(format!("{e:#}"));
         }
         self.panel = None;
+        self.factory.forget_team();
+        self.refresh_factory();
         let cwd = self.team_cwd();
         if self.new_tab_in(cwd) {
             self.relayout();

@@ -1,4 +1,6 @@
 mod fonts;
+mod images;
+mod labels;
 mod rects;
 mod text;
 
@@ -7,6 +9,9 @@ use std::thread::JoinHandle;
 use anyhow::{Context, Result};
 use glyphon::FontSystem;
 
+use images::ImageRenderer;
+pub use images::{Image, Picture};
+pub use labels::{Label, Span};
 use rects::{Rect, RectRenderer};
 use text::TextGrid;
 pub use text::{CellSize, FontConfig};
@@ -37,6 +42,7 @@ pub struct Quad {
     pub w: f32,
     pub h: f32,
     pub color: [u8; 3],
+    pub radius: f32,
 }
 
 pub struct Capture {
@@ -51,6 +57,8 @@ pub struct Frame<'a> {
     pub cells: &'a [GridCell],
     pub grids: &'a [GridPlacement],
     pub quads: &'a [Quad],
+    pub labels: &'a [Label],
+    pub images: &'a [Image],
 }
 
 struct Gpu {
@@ -165,6 +173,7 @@ pub struct Renderer {
     config: wgpu::SurfaceConfiguration,
     text: TextGrid,
     rects: RectRenderer,
+    images: Option<ImageRenderer>,
     rect_scratch: Vec<Rect>,
 }
 
@@ -241,6 +250,7 @@ impl Renderer {
             config,
             text,
             rects,
+            images: None,
             rect_scratch: Vec::new(),
         })
     }
@@ -268,6 +278,22 @@ impl Renderer {
 
     pub fn set_font(&mut self, font: FontConfig) -> bool {
         self.text.set_font(font)
+    }
+
+    pub fn measure(&mut self, label: &Label) -> (f32, f32) {
+        self.text.measure(label)
+    }
+
+    pub fn caret(&mut self, label: &Label, at: usize) -> (f32, f32) {
+        self.text.caret(label, at)
+    }
+
+    pub fn offset_at(&mut self, label: &Label, x: f32, y: f32) -> usize {
+        self.text.offset_at(label, x, y)
+    }
+
+    pub fn fit(&mut self, label: &mut Label) {
+        self.text.fit(label);
     }
 
     pub fn render(&mut self, frame: Frame<'_>) -> Result<bool> {
@@ -378,13 +404,19 @@ impl Renderer {
         build_rects(frame, self.text.cell(), &mut self.rect_scratch);
         self.rects
             .prepare(&self.device, &self.queue, width, height, &self.rect_scratch);
+        if !frame.images.is_empty() || self.images.is_some() {
+            let format = self.config.format;
+            self.images
+                .get_or_insert_with(|| ImageRenderer::new(&self.device, format))
+                .prepare(&self.device, &self.queue, (width, height), frame.images);
+        }
         self.text.prepare(
             &self.device,
             &self.queue,
-            width,
-            height,
+            (width, height),
             frame.cells,
             frame.grids,
+            frame.labels,
         )
     }
 
@@ -417,6 +449,9 @@ impl Renderer {
                 ..Default::default()
             });
             self.rects.render(&mut pass);
+            if let Some(images) = &self.images {
+                images.render(&mut pass);
+            }
             self.text.render(&mut pass)?;
         }
         Ok(encoder)
@@ -468,6 +503,7 @@ fn build_rects(frame: &Frame<'_>, cell: CellSize, out: &mut Vec<Rect>) {
         pos: [q.x, q.y],
         size: [q.w, q.h],
         color: linear(q.color),
+        radius: q.radius,
     }));
     let underline_h = (cell.height / 16.0).max(1.0).round();
     let mut offset = 0;
@@ -491,6 +527,7 @@ fn build_rects(frame: &Frame<'_>, cell: CellSize, out: &mut Vec<Rect>) {
                         pos: [grid.x + start as f32 * cell.width, top],
                         size: [(col - start) as f32 * cell.width, cell.height],
                         color: linear(bg),
+                        radius: 0.0,
                     });
                 }
             }
@@ -503,6 +540,7 @@ fn build_rects(frame: &Frame<'_>, cell: CellSize, out: &mut Vec<Rect>) {
                         ],
                         size: [cell.width, underline_h],
                         color: linear(c.fg),
+                        radius: 0.0,
                     });
                 }
             }
@@ -567,7 +605,10 @@ mod tests {
                 w: 3.0,
                 h: 4.0,
                 color: red,
+                radius: 0.0,
             }],
+            labels: &[],
+            images: &[],
         };
         let size = CellSize {
             width: 10.0,

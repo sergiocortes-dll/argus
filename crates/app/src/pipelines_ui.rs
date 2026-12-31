@@ -1,8 +1,10 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use pipelines::{Claim, Pipeline, State, Status};
 
 use crate::App;
+use crate::factory::Screen;
 use crate::panel::{Ask, Entry, Panel, Pick};
 use crate::remotes::Job;
 
@@ -57,6 +59,10 @@ impl App {
     }
 
     pub(crate) fn open_pipeline(&mut self, id: &str) {
+        if self.on_page() {
+            self.panel = None;
+            return self.show_screen(Screen::Run(id.to_owned()));
+        }
         let (root, _) = match self.pipeline_team() {
             Ok(found) => found,
             Err(error) => return self.panel_error(error),
@@ -71,6 +77,10 @@ impl App {
     }
 
     fn show_pipeline(&mut self, pipeline: &Pipeline, state: &State, note: Option<String>) {
+        if self.on_page() {
+            self.panel = None;
+            return self.show_screen(Screen::Run(state.id.clone()));
+        }
         let mut panel = Panel::new("Pipeline", "");
         if let Some(stage) = state.waiting_on(pipeline) {
             let gate = stage.gate.clone().unwrap_or_default();
@@ -192,16 +202,33 @@ impl App {
                 if text.is_empty() {
                     return self.panel_error("type the instruction and press Enter".into());
                 }
-                let mut given = values.into_iter().filter(|(_, v)| !v.is_empty()).collect();
-                if let Some(Ok((_, team))) = self.teams.as_ref().map(|t| t.active_team()) {
-                    crate::pipeline::resolve_folders(&root, &team, &pipeline, &mut given);
-                }
-                let runs = pipelines::RunStore::new(&root);
-                match pipelines::start(&runs, &pipeline, &root, &text, &given) {
-                    Ok((state, claim)) => self.advance_pipeline(pipeline, state, claim),
-                    Err(error) => self.panel_error(format!("{error:#}")),
-                }
+                let given = values.into_iter().filter(|(_, v)| !v.is_empty()).collect();
+                self.start_pipeline(&name, &text, given);
             }
+        }
+    }
+
+    pub(crate) fn start_pipeline(
+        &mut self,
+        name: &str,
+        instruction: &str,
+        mut given: BTreeMap<String, String>,
+    ) {
+        let (root, _) = match self.pipeline_team() {
+            Ok(found) => found,
+            Err(error) => return self.panel_error(error),
+        };
+        let started = pipelines::find(&root, name).and_then(|pipeline| {
+            if let Some(Ok((_, team))) = self.teams.as_ref().map(|t| t.active_team()) {
+                crate::pipeline::resolve_folders(&root, &team, &pipeline, &mut given);
+            }
+            let runs = pipelines::RunStore::new(&root);
+            let (state, claim) = pipelines::start(&runs, &pipeline, &root, instruction, &given)?;
+            Ok((pipeline, state, claim))
+        });
+        match started {
+            Ok((pipeline, state, claim)) => self.advance_pipeline(pipeline, state, claim),
+            Err(error) => self.panel_error(format!("{error:#}")),
         }
     }
 

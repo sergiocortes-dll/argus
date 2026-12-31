@@ -2,6 +2,10 @@
 # %USERPROFILE%\.argus\config.toml). Every setting is optional; the values
 # below are the defaults. Changes apply on save, except where noted.
 
+[app]
+# What Argus shows when it opens: "home" (the factory) or "terminal".
+start = "home"
+
 [font]
 # Any installed monospace family; unset uses Cascadia Mono, Consolas or
 # Courier New on Windows, SF Mono or Menlo on macOS, DejaVu Sans Mono on Linux.
@@ -66,6 +70,9 @@ ansi = [
 # runs = "ctrl+shift+r"
 # actions = "ctrl+shift+a"
 # pipelines = "ctrl+shift+p"
+# home switches between the factory and the terminal.
+# home = "ctrl+shift+h"
+# sidebar = "ctrl+shift+b"
 
 [gpu]
 # Vulkan drivers Argus may load, e.g. "*amd*" to keep a hybrid laptop's

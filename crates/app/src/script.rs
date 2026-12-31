@@ -13,11 +13,13 @@ use crate::{App, KeyInput};
 pub(crate) const SIZE: PhysicalSize<u32> = PhysicalSize::new(1200, 720);
 const TICK: Duration = Duration::from_millis(20);
 const WAIT_FOR: Duration = Duration::from_secs(15);
+const WAIT_LONG: Duration = Duration::from_secs(1800);
 
 #[derive(Debug, Clone, PartialEq)]
 enum Step {
     Wait(Duration),
-    WaitFor(String),
+    WaitFor(String, Duration),
+    ClickText(String),
     WaitBlocks(usize),
     Type(String),
     Key(Combo),
@@ -127,7 +129,9 @@ fn parse_step(cmd: &str, arg: &str) -> Result<Step> {
     };
     Ok(match cmd {
         "wait" => Step::Wait(Duration::from_millis(arg.parse().context("milliseconds")?)),
-        "wait-for" => Step::WaitFor(text()?),
+        "wait-for" => Step::WaitFor(text()?, WAIT_FOR),
+        "wait-long" => Step::WaitFor(text()?, WAIT_LONG),
+        "click-text" => Step::ClickText(text()?),
         "wait-blocks" => Step::WaitBlocks(arg.parse().context("block count")?),
         "type" => Step::Type(text()?),
         "key" => {
@@ -373,7 +377,15 @@ impl App {
         let now = Instant::now();
         match step {
             Step::Wait(duration) => self.block(Block::Until(now + duration)),
-            Step::WaitFor(text) => self.block(Block::Text(text, now + WAIT_FOR)),
+            Step::WaitFor(text, limit) => self.block(Block::Text(text, now + limit)),
+            Step::ClickText(text) => {
+                let (x, y) = self
+                    .find_text(&text)
+                    .with_context(|| format!("{text:?} is not on screen"))?;
+                self.on_cursor_moved(PhysicalPosition::new(f64::from(x), f64::from(y)));
+                self.on_mouse_button(ElementState::Pressed, MouseButton::Left);
+                self.on_mouse_button(ElementState::Released, MouseButton::Left);
+            }
             Step::WaitBlocks(count) => self.block(Block::Blocks(count, now + WAIT_FOR)),
             Step::Type(text) => {
                 let text = match &self.team_env {
@@ -548,7 +560,59 @@ impl App {
             push_rows(&mut out, cells, grid.cols, |c| (!c.spacer).then_some(c.ch));
             out.push('\n');
         }
+        for label in &self.next.labels {
+            out.extend(label.spans.iter().map(|span| span.text.as_str()));
+            out.push('\n');
+        }
         out
+    }
+
+    // Middle of the first label, or else grid row, that shows the text.
+    fn find_text(&mut self, text: &str) -> Option<(f32, f32)> {
+        self.frame_text();
+        let m = self.metrics()?;
+        let labels = |exact: bool| {
+            self.next.labels.iter().filter(move |label| {
+                let shown: String = label.spans.iter().map(|s| s.text.as_str()).collect();
+                if exact {
+                    shown.trim() == text
+                } else {
+                    shown.contains(text)
+                }
+            })
+        };
+        let clickable = |label: &&render::Label| {
+            let (x, y) = (label.x + 4.0, label.y + label.size * 0.7);
+            let spots = &self.factory.spots;
+            spots.iter().any(|spot| spot.visible.contains(x, y))
+        };
+        let mut found = Vec::new();
+        for exact in [true, false] {
+            found.extend(labels(exact));
+        }
+        let best = found.iter().find(|l| clickable(l)).or(found.first());
+        if let Some(label) = best {
+            return Some((label.x + 4.0, label.y + label.size * 0.7));
+        }
+        let mut offset = 0;
+        for grid in &self.next.grids {
+            let cells = self
+                .next
+                .cells
+                .get(offset..offset + grid.cols * grid.rows)?;
+            offset += cells.len();
+            for (row, cells) in cells.chunks(grid.cols.max(1)).enumerate() {
+                let line: String = cells.iter().map(|c| c.ch).collect();
+                if let Some(at) = line.find(text) {
+                    let col = line[..at].chars().count() as f32;
+                    return Some((
+                        grid.x + (col + 0.5) * m.cell.width,
+                        grid.y + (row as f32 + 0.5) * m.cell.height,
+                    ));
+                }
+            }
+        }
+        None
     }
 
     fn finished_blocks(&self) -> usize {
@@ -584,6 +648,8 @@ impl App {
             cells: &self.next.cells,
             grids: &self.next.grids,
             quads: &self.next.quads,
+            labels: &self.next.labels,
+            images: &self.next.images,
         })?;
         let file =
             std::fs::File::create(&path).with_context(|| format!("create {}", path.display()))?;

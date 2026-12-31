@@ -6,19 +6,24 @@ mod approval;
 mod bench;
 mod blocks;
 mod builtins;
+mod canvas;
 mod cli;
 mod clipboard;
 mod config;
+mod factory;
 mod fake_llm;
 mod fake_provider;
 mod follow;
+mod form;
 mod frame;
 mod github;
 mod headless;
 mod ime;
 mod layout;
 mod links;
+mod markdown;
 mod mcp;
+mod pages;
 mod pane;
 mod panel;
 mod pipeline;
@@ -27,8 +32,10 @@ mod placement;
 mod pointer;
 mod remotes;
 mod runs_ui;
+mod screens;
 mod script;
 mod search;
+mod sections;
 mod shortcuts;
 mod teams;
 mod trace;
@@ -64,6 +71,7 @@ enum AppEvent {
     Job(u64, remotes::Job),
     Agent(u64, agent_ui::AgentMsg),
     Follow(u64, follow::FollowMsg),
+    Factory(teams_domain::TeamName, Box<pages::Loaded>),
 }
 
 #[derive(Default)]
@@ -80,6 +88,8 @@ struct FrameData {
     cells: Vec<GridCell>,
     grids: Vec<GridPlacement>,
     quads: Vec<Quad>,
+    labels: Vec<render::Label>,
+    images: Vec<render::Image>,
     background: [u8; 3],
 }
 
@@ -88,6 +98,105 @@ impl FrameData {
         self.cells.clear();
         self.grids.clear();
         self.quads.clear();
+        self.labels.clear();
+        self.images.clear();
+    }
+}
+
+impl FrameData {
+    // Blanks the part of the grids already in the frame that is under `area`.
+    fn cut_grids(&mut self, area: Area, m: Metrics) {
+        let mut offset = 0;
+        for grid in &self.grids {
+            for row in 0..grid.rows {
+                let y = grid.y + (row as f32 + 0.5) * m.cell.height;
+                for col in 0..grid.cols {
+                    let x = grid.x + (col as f32 + 0.5) * m.cell.width;
+                    let near = Area {
+                        x: area.x - m.cell.width,
+                        w: area.w + 2.0 * m.cell.width,
+                        y: area.y - m.cell.height * 0.5,
+                        h: area.h + m.cell.height,
+                    };
+                    if near.contains(x, y) {
+                        self.cells[offset + row * grid.cols + col].ch = ' ';
+                    }
+                }
+            }
+            offset += grid.cols * grid.rows;
+        }
+    }
+
+    fn marks(&self) -> [usize; 5] {
+        [
+            self.cells.len(),
+            self.grids.len(),
+            self.quads.len(),
+            self.labels.len(),
+            self.images.len(),
+        ]
+    }
+
+    fn rewind(&mut self, [cells, grids, quads, labels, images]: [usize; 5]) {
+        self.cells.truncate(cells);
+        self.grids.truncate(grids);
+        self.quads.truncate(quads);
+        self.labels.truncate(labels);
+        self.images.truncate(images);
+    }
+
+    // Text always draws above backgrounds, so what a panel covers must go.
+    fn cover(
+        &mut self,
+        cells: &[GridCell],
+        blank: GridCell,
+        (cols, rows): (usize, usize),
+        area: Area,
+        m: Metrics,
+    ) {
+        let drawn = |at: &usize| cells[*at] != blank;
+        let used: Vec<usize> = (0..cells.len()).filter(drawn).collect();
+        let (Some(top), Some(bottom)) = (used.first(), used.last()) else {
+            return;
+        };
+        let (top, bottom) = (top / cols, (bottom / cols + 1).min(rows));
+        let left = used.iter().map(|at| at % cols).min().unwrap_or(0);
+        let right = used.iter().map(|at| at % cols + 1).max().unwrap_or(cols);
+        let covered = Area {
+            x: area.x + left as f32 * m.cell.width,
+            y: area.y + top as f32 * m.cell.height,
+            w: (right - left) as f32 * m.cell.width,
+            h: (bottom - top) as f32 * m.cell.height,
+        };
+        let gap = m.pad;
+        let apart = |[x, y, w, h]: [f32; 4]| {
+            x + w <= covered.x - gap
+                || x >= covered.x + covered.w + gap
+                || y + h <= covered.y
+                || y >= covered.y + covered.h
+        };
+        self.labels.retain(|label| {
+            let lines = if label.wrap {
+                f32::MAX
+            } else {
+                label.size * 1.45
+            };
+            let top = label.y.max(label.clip[1]);
+            let bottom = (label.y + lines).min(label.clip[1] + label.clip[3]);
+            apart([label.x, top, label.width, bottom - top])
+        });
+        self.images.retain(|image| apart(image.area));
+        self.cut_grids(covered, m);
+        for row in top..bottom {
+            self.cells
+                .extend(&cells[row * cols + left..row * cols + right]);
+        }
+        self.grids.push(GridPlacement {
+            x: covered.x,
+            y: covered.y,
+            cols: right - left,
+            rows: bottom - top,
+        });
     }
 }
 
@@ -123,6 +232,7 @@ struct App {
     integration_installed: bool,
     panel: Option<panel::Panel>,
     agent: Option<agent_ui::AgentView>,
+    factory: factory::Factory,
     llm: Option<(config::Profile, Arc<dyn llm::LlmProvider>)>,
     fake_llm: Option<Arc<dyn llm::LlmProvider>>,
     ime_area: Option<[u32; 4]>,
@@ -206,6 +316,7 @@ impl App {
             integration_installed: false,
             panel: None,
             agent: None,
+            factory: factory::Factory::default(),
             llm: None,
             fake_llm: None,
             ime_area: None,
@@ -246,6 +357,10 @@ impl App {
         }
         if self.agent_open() {
             self.agent_key(&key);
+            return;
+        }
+        if self.on_page() {
+            self.page_key(&key);
             return;
         }
         if self.search.is_some() && self.search_key(&key) {
@@ -306,7 +421,39 @@ impl App {
     }
 
     fn perform(&mut self, action: Action) {
+        let page = self.on_page();
+        if page {
+            match action {
+                Action::NewTab
+                | Action::NextTab
+                | Action::PreviousTab
+                | Action::SelectTab(_)
+                | Action::Split(_) => self.show_screen(factory::Screen::Terminal),
+                Action::ClosePane
+                | Action::Focus(_)
+                | Action::Paste
+                | Action::PreviousBlock
+                | Action::NextBlock
+                | Action::CopyCommand
+                | Action::Search => return,
+                Action::Copy => return self.copy_page(),
+                _ => {}
+            }
+        }
         let changed = match action {
+            Action::Home => {
+                self.show_screen(if self.on_page() {
+                    factory::Screen::Terminal
+                } else {
+                    factory::Screen::Home
+                });
+                false
+            }
+            Action::Sidebar => {
+                self.factory.sidebar = !self.factory.sidebar;
+                self.relayout();
+                false
+            }
             Action::NewTab => self.new_tab(),
             Action::ClosePane => {
                 if let Some(id) = self.workspace.focused() {
@@ -333,6 +480,18 @@ impl App {
             }
             Action::Teams => {
                 self.open_teams_panel();
+                false
+            }
+            Action::Work if page => {
+                self.show_screen(factory::Screen::Work);
+                false
+            }
+            Action::Pipelines if page => {
+                self.show_screen(factory::Screen::Pipelines);
+                false
+            }
+            Action::Runs if page => {
+                self.show_screen(factory::Screen::Agents);
                 false
             }
             Action::Work => {
@@ -436,8 +595,7 @@ impl App {
 
     fn grid_in(&self, (width, height): (u32, u32), m: Metrics) -> (usize, usize) {
         let layout = view::split_window(
-            width,
-            height,
+            screens::content(self.factory.sidebar, (width, height), self.scale),
             1,
             status_line(self.teams.as_ref()).is_some(),
             m,
@@ -490,8 +648,7 @@ impl App {
         let (width, height) = renderer.size();
         let tabs = self.workspace.tabs().len();
         let layout = view::split_window(
-            width,
-            height,
+            screens::content(self.factory.sidebar, (width, height), self.scale),
             tabs,
             status_line(self.teams.as_ref()).is_some(),
             m,
@@ -578,6 +735,12 @@ impl App {
     }
 
     fn update_title(&self) {
+        if self.on_page() {
+            if let Some(window) = &self.window {
+                window.set_title("Argus");
+            }
+            return;
+        }
         let (Some(window), Some(id)) = (&self.window, self.workspace.focused()) else {
             return;
         };
@@ -618,6 +781,8 @@ impl App {
             cells: &self.next.cells,
             grids: &self.next.grids,
             quads: &self.next.quads,
+            labels: &self.next.labels,
+            images: &self.next.images,
         })?;
         if !presented {
             self.force = true;
@@ -650,10 +815,81 @@ impl App {
     }
 
     fn build_frame(&mut self, m: Metrics) {
+        self.next.clear();
+        if self.on_page() {
+            let color = self.settings.palette.background;
+            self.next.background = [color.r, color.g, color.b];
+            self.draw_factory(m);
+            self.draw_over_page(m);
+        } else {
+            self.draw_terminal(m);
+            self.draw_factory(m);
+        }
+    }
+
+    fn draw_factory(&mut self, m: Metrics) {
+        let covered = self.on_page() && (self.panel.is_some() || self.agent_open());
+        let content = self.content();
+        let (x, y) = self.pointer_xy();
+        let pointer = (!covered || !content.contains(x, y)).then_some((x, y));
+        let team = self.teams.as_ref().and_then(|t| t.active.as_ref());
+        let team = team.map(|team| team.name.to_string());
+        let Some(renderer) = &mut self.renderer else {
+            return;
+        };
+        let scene = screens::Scene {
+            renderer,
+            frame: &mut self.next,
+            metrics: m,
+            scale: self.scale,
+            body: self.settings.font.size * self.scale,
+            pointer,
+            preedit: self.preedit.as_ref().map(ime::Preedit::text),
+            team,
+            now: runs::now_ms(),
+        };
+        let caret = screens::draw(&mut self.factory, scene);
+        self.set_ime_area(caret.map(|area| [area.x, area.y, area.w, area.h].map(|v| v as u32)));
+    }
+
+    fn content(&self) -> Area {
+        let size = self.renderer.as_ref().map_or((0, 0), Renderer::size);
+        screens::content(self.factory.sidebar, size, self.scale)
+    }
+
+    // Where a panel or the agent goes: over a page, or in the focused pane.
+    fn overlay_area(&self, m: Metrics) -> Option<Area> {
+        if self.on_page() {
+            return Some(view::split_window(self.content(), 1, false, m).content);
+        }
+        let focused = self.workspace.focused()?;
+        let (_, area) = self.view.panes.iter().find(|(id, _)| *id == focused)?;
+        Some(*area)
+    }
+
+    fn draw_over_page(&mut self, m: Metrics) {
+        let agent = self.agent.as_ref().filter(|view| view.open);
+        if self.panel.is_none() && agent.is_none() {
+            return;
+        }
+        let Some(area) = self.overlay_area(m) else {
+            return;
+        };
+        let (cols, rows) = view::grid_size(area, m.cell);
+        let blank = view::cell('\0', view::TAB_FG, self.next.background, false);
+        let mut cells = vec![blank; cols * rows];
+        match (&self.panel, agent) {
+            (Some(panel), _) => panel.draw(&mut cells, cols, rows),
+            (None, Some(view)) => view.draw(&self.settings.agent.profile, &mut cells, cols, rows),
+            (None, None) => {}
+        }
+        self.next.cover(&cells, blank, (cols, rows), area, m);
+    }
+
+    fn draw_terminal(&mut self, m: Metrics) {
         self.sync_search();
         let block_detail = self.selected_block();
         let next = &mut self.next;
-        next.clear();
         let focused = self.workspace.focused();
         let mut ime_area = None;
         for (id, area) in &self.view.panes {
@@ -890,9 +1126,14 @@ impl ApplicationHandler<AppEvent> for App {
         if search_due.is_some_and(|due| due <= now) {
             self.pacer.mark_dirty();
         }
+        let wake = [search_due, self.factory_tick(now)]
+            .into_iter()
+            .flatten()
+            .min();
         match self.pacer.poll(now) {
-            Pace::Idle => event_loop
-                .set_control_flow(search_due.map_or(ControlFlow::Wait, ControlFlow::WaitUntil)),
+            Pace::Idle => {
+                event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+            }
             Pace::DrawNow => {
                 event_loop.set_control_flow(ControlFlow::Wait);
                 self.request_redraw();
@@ -932,6 +1173,7 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::Job(id, job) => self.job_done(id, job),
             AppEvent::Agent(id, message) => self.agent_message(id, message),
             AppEvent::Follow(id, message) => self.follow_message(id, message),
+            AppEvent::Factory(team, loaded) => self.factory_loaded(&team, *loaded),
         }
     }
 
@@ -1090,7 +1332,7 @@ fn main() -> Result<()> {
     diag::start();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     diag::checkpoint("process start");
-    let config_path = if args.script.is_some() {
+    let config_path = if args.script.is_some() && !args.live {
         None
     } else {
         config::path()
@@ -1137,7 +1379,11 @@ fn main() -> Result<()> {
         }
         app.script = Some(script::Script::load(path, out)?);
         app.clipboard = clipboard::Clipboard::Memory(String::new());
-        app.team_env = Some(teams::Env::isolated(home));
+        app.team_env = if args.live {
+            config::dir().map(teams::Env::os)
+        } else {
+            Some(teams::Env::isolated(home))
+        };
     } else {
         app.team_env = config::dir().map(teams::Env::os);
     }
@@ -1146,6 +1392,9 @@ fn main() -> Result<()> {
             Ok(teams) => app.teams = Some(teams),
             Err(e) => log::error!("teams: {e:#}"),
         }
+    }
+    if app.script.is_none() && app.settings.start == config::Start::Home {
+        app.factory.screen = factory::Screen::Home;
     }
     diag::checkpoint("teams");
     event_loop.run_app(&mut app)?;
@@ -1162,6 +1411,7 @@ struct Args {
     info: Option<String>,
     bench: bool,
     script: Option<PathBuf>,
+    live: bool,
     out: Option<PathBuf>,
 }
 
@@ -1185,6 +1435,7 @@ impl Args {
                 }
                 Some("--bench") => args.bench = true,
                 Some("--script") => args.script = it.next().map(PathBuf::from),
+                Some("--live") => args.live = true,
                 Some("--out") => args.out = it.next().map(PathBuf::from),
                 _ => anyhow::bail!(
                     "unknown argument {}; see argus --help",

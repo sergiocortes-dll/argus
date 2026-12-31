@@ -124,6 +124,7 @@ pub fn parse(name: &str, text: &str) -> Result<Pipeline> {
         "instruction",
         "team_root",
         "pipeline",
+        "evidence",
         "feedback",
         "issue",
         "issue_title",
