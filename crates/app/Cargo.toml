@@ -38,6 +38,8 @@ runs.workspace = true
 actions.workspace = true
 engines.workspace = true
 pipelines.workspace = true
+checks.workspace = true
+base64.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

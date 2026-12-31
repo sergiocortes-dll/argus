@@ -1,0 +1,44 @@
+# A fix in a web page: the journey fails without it and passes with it.
+wait-for PS C:\
+cli team new acme
+type cd '{home}'; New-Item -ItemType Directory src | Out-Null; git -C src init -q -b main; Set-Content src/index.html '<title>Sum</title><h1>Sum</h1><label>First <input id=a></label> <label>Second <input id=b></label> <button onclick="out.textContent = a.value - b.value">Add</button> <p>Total: <output id=out></output></p>'; git -C src add -A; git -C src -c user.name=t -c user.email=t@example.com commit -q -m first
+key enter
+wait-blocks 1
+cli repo add target/ui/checks/home/src --name src
+cli task new TSK-1 Fix the sum --type fix
+cli worktree new TSK-1 src
+cli check init src
+type cd '{home}/teams/acme'; Get-Content checks/src.toml
+key enter
+wait-for # [[web]]
+wait-blocks 2
+type Set-Content checks/src.toml "[[code]]`nname = 'page exists'`nrun = 'Get-Item index.html'`n[[web]]`nname = 'app'`nrun = 'python -m http.server {port} --bind 127.0.0.1'"; New-Item -ItemType Directory -Force pipelines | Out-Null; Set-Content pipelines/look.toml "description = 'Check it'`n[[inputs]]`nname = 'workdir'`nfolder = true`n[[stages]]`nname = 'checks'`naction = 'checks.run'`ninputs = { workdir = '{workdir}', evidence = '{evidence}' }`ngate = 'Approve the result'"
+key enter
+wait-blocks 3
+type cd (Get-Item worktrees/src/*).FullName; New-Item -ItemType Directory .argus/journeys | Out-Null; Set-Content .argus/journeys/sum.journey "open /`nfill First = 2`nfill Second = 3`nclick Add`nexpect Total: 5"; (Get-Content index.html) -replace 'a.value - b.value','Number(a.value) + Number(b.value)' | Set-Content index.html
+key enter
+wait-blocks 4
+click-text Work
+wait-for Start work
+click-text Start work
+wait-for What should be done?
+type The sum is wrong
+key enter
+type It subtracts
+key ctrl+enter
+wait-long Approve the result
+wait-for app / sum
+expect code / page exists
+expect without this change it fails
+expect 2 passed; 1 fail without this change
+shot report
+click-text screenshots
+wait-for sum · before
+expect sum · after
+shot pictures
+resize 700 420
+wait 300
+shot small
+resize 1200 720
+click-text changes
+wait-for sum.journey

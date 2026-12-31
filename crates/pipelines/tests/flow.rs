@@ -56,17 +56,18 @@ impl Executor for Fake {
         inputs: &BTreeMap<String, String>,
         _: &str,
     ) -> Option<StepResult> {
-        if action == "verify" && self.failing_checks > 0 {
+        if action == "checks.run" && self.failing_checks > 0 {
             self.failing_checks -= 1;
             return Some(StepResult {
                 output: "FAIL: test_totals".into(),
                 ..StepResult::default()
             });
         }
-        if action == "verify" {
+        if action == "checks.run" {
             return self.verify.map(|ok| StepResult {
                 ok,
                 output: "Ran 50 tests".into(),
+                set: BTreeMap::from([("checks".into(), "2 passed".into())]),
                 ..StepResult::default()
             });
         }
@@ -234,7 +235,7 @@ fn a_failed_delivery_is_retried_alone_and_reports_the_checks() {
     pipelines::approve(&mut state).unwrap();
     pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
     let review = &exec.prompts.last().unwrap().1;
-    assert!(review.contains("Result of verify: passed"));
+    assert!(review.contains("Result: 2 passed"));
     assert!(review.contains("Ran 50 tests"));
 
     pipelines::approve(&mut state).unwrap();
@@ -251,7 +252,7 @@ fn a_failed_delivery_is_retried_alone_and_reports_the_checks() {
     assert_eq!(exec.delivered.len(), 2);
     assert_eq!(
         exec.delivered[1]["body"].trim(),
-        "Adds login\n\nChecks (verify): passed"
+        "Adds login\n\nChecks: 2 passed"
     );
     assert_eq!(exec.delivered[1]["title"], "Add the login #2");
     fs::remove_dir_all(&root).unwrap();
@@ -301,7 +302,7 @@ fn a_retried_gated_stage_keeps_its_feedback() {
     pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
     pipelines::approve(&mut state).unwrap();
     pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
-    assert!(exec.delivered[0]["body"].contains("not run"));
+    assert!(exec.delivered[0]["body"].ends_with("Checks: \n\n"));
     fs::remove_dir_all(&root).unwrap();
 }
 

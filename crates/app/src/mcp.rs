@@ -187,10 +187,17 @@ impl Server<'_> {
             &llm::Cancel::default(),
             self.parent,
         ) {
-            Ok(run) => json!({
-                "content": [{"type": "text", "text": format!("{}\nrun {}", run.output, run.run)}],
-                "isError": !run.ok,
-            }),
+            Ok(run) => {
+                let text = format!("{}\nrun {}", run.output, run.run);
+                let mut content = vec![json!({"type": "text", "text": text})];
+                if action.name == crate::builtins::CHECK
+                    && let Some(dir) = run.set.get("checks_dir")
+                {
+                    let paths = crate::check::pictures_for_agent(Path::new(dir));
+                    content.extend(paths.iter().filter_map(|path| picture(path)));
+                }
+                json!({"content": content, "isError": !run.ok})
+            }
             Err(error) => failure(format!("{error:#}")),
         }
     }
@@ -233,6 +240,12 @@ fn classify(tool: &str, input: &Value) -> (Class, String, Option<String>) {
             None => (Class::Execute, format!("{other} {}", input), None),
         },
     }
+}
+
+fn picture(path: &Path) -> Option<Value> {
+    use base64::Engine;
+    let data = base64::engine::general_purpose::STANDARD.encode(std::fs::read(path).ok()?);
+    Some(json!({"type": "image", "data": data, "mimeType": "image/png"}))
 }
 
 fn failure(text: String) -> Value {

@@ -14,15 +14,17 @@ use teams_infra::{FsTeamStore, GitCli};
 
 use crate::teams::Env;
 
-pub(crate) const COMMANDS: [&str; 10] = [
+pub(crate) const COMMANDS: [&str; 11] = [
     "team", "repo", "task", "worktree", "git", "agent", "runs", "action", "pipeline", "mcp",
+    "check",
 ];
 const TOKEN_VAR: &str = "ARGUS_GIT_TOKEN";
 const AGENT_KEY_VAR: &str = "ARGUS_AGENT_KEY";
-const VALUED: [&str; 14] = [
+const VALUED: [&str; 15] = [
     "--user",
     "--workspace",
     "--parent",
+    "--evidence",
     "--body",
     "--issue",
     "--cwd",
@@ -47,6 +49,7 @@ pub(crate) const USAGE: &str = "usage:
   argus agent key <profile> | forget <profile> | run <instruction...> [--cwd <dir>]
   argus runs list | show <id>
   argus action list | run <name> [input=value...]
+  argus check init <repo> | run <worktree or task>
   argus pipeline list | init <generic|tekus> | start <name> [input=value...] [--issue <repo>#<n>] -- [instruction...]
   argus pipeline status [<run>] | approve <run> | reject <run> [feedback...] | retry <run> | review <run>
   git login signs in to GitHub in the browser and connects the team (workspace: your user);
@@ -815,6 +818,33 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
             println!("run {}", outcome.run);
             if !outcome.ok {
                 bail!("action {} failed", action.name);
+            }
+        }
+        ["check", "init", repo] => {
+            let name = team()?;
+            let root = store.root(&name)?.context("team has no root")?;
+            let path = crate::check::init(&root, &store.load(&name)?, repo)?;
+            println!(
+                "wrote {}; edit it, then: argus check run <task>",
+                path.display()
+            );
+        }
+        ["check", "run", place] => {
+            let name = team()?;
+            let root = store.root(&name)?.context("team has no root")?;
+            let evidence = p.flags.get("--evidence").copied();
+            let done = crate::check::run(&root, &store.load(&name)?, place, evidence)?;
+            let summary = done.report.summary();
+            emit_output("checks", &summary)?;
+            emit_output("checks_dir", &done.evidence.to_string_lossy())?;
+            print!("{}", done.report.markdown());
+            if let Some(hint) = done.hint {
+                println!("{hint}");
+            }
+            let evidence = done.evidence.to_string_lossy().replace('\\', "/");
+            println!("\nResult: {summary}\n\nEvidence: {evidence}");
+            if done.report.failed() {
+                bail!("some checks failed");
             }
         }
         ["runs", "list"] => {

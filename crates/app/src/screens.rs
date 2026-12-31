@@ -476,27 +476,31 @@ fn prose(
     at
 }
 
-fn gallery(
-    c: &mut Page<'_>,
-    pictures: &[(String, std::sync::Arc<render::Picture>)],
-    (x, mut y, width): (f32, f32, f32),
-) -> f32 {
+fn gallery(c: &mut Page<'_>, rows: &[pages::Row], (x, mut y, width): (f32, f32, f32)) -> f32 {
     let u = c.unit;
     let small = c.ink(MUTED, 0.93, false);
-    for (name, picture) in pictures {
-        c.line(x, y, width, name, small);
-        y += c.line_height(small) + 6.0 * u;
-        let scale = (width / picture.width as f32).min(1.0);
-        let (w, h) = (picture.width as f32 * scale, picture.height as f32 * scale);
-        let clip = c.clip;
-        if y + h > clip.y && y < clip.y + clip.h {
-            c.images.push(Image {
-                picture: picture.clone(),
-                area: [x, y, w, h],
-                clip: [clip.x, clip.y, clip.w, clip.h],
-            });
+    let gap = 16.0 * u;
+    for row in rows {
+        let count = row.len().max(1) as f32;
+        let column = (width - gap * (count - 1.0)) / count;
+        let top = y + c.line_height(small) + 6.0 * u;
+        let mut tallest: f32 = 0.0;
+        for (index, (name, picture)) in row.iter().enumerate() {
+            let x = x + index as f32 * (column + gap);
+            c.line(x, y, column, name, small);
+            let scale = (column / picture.width as f32).min(1.0);
+            let (w, h) = (picture.width as f32 * scale, picture.height as f32 * scale);
+            let clip = c.clip;
+            if top + h > clip.y && top < clip.y + clip.h {
+                c.images.push(Image {
+                    picture: picture.clone(),
+                    area: [x, top, w, h],
+                    clip: [clip.x, clip.y, clip.w, clip.h],
+                });
+            }
+            tallest = tallest.max(h);
         }
-        y += h + 20.0 * u;
+        y = top + tallest + 20.0 * u;
     }
     y
 }

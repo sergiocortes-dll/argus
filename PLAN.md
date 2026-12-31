@@ -249,7 +249,14 @@ Goal: the developer plans and sends one instruction; agents do the rest inside t
 - F15-5 ✅ Proportional text, rounded boxes and pictures in the renderer; page colors follow the theme.
 - F15-6 ✅ Every page works with the keyboard and the mouse, and has UI scripts.
 
-Next parts, in order: own checks with evidence, a graph of documents, a lead with its team and two reviewers, watching pull requests, training. Each starts when the one before is delivered.
+### Phase 16 — Factory v2, part 2: agents check their own work
+- F16-1 ✅ `argus check init | run`: each repository declares code, tests and web checks in `<team>/checks/<repo>.toml`.
+- F16-2 ✅ Web journeys in the repository, followed in a real browser with pictures.
+- F16-3 ✅ New tests and journeys also run on the last commit, to show the change before and after.
+- F16-4 ✅ Agents have the `checks.run` tool; the pipeline runs it again on its own and sends failures back with the report.
+- F16-5 ✅ The page of a run shows the report and the pictures side by side. What was not checked is said, never counted as passed.
+
+Next parts, in order: a graph of documents, a lead with its team and two reviewers, watching pull requests, training. Each starts when the one before is delivered.
 
 ### Later
 MCP client (`rmcp`), AI autocomplete, shareable themes, GitLab / Azure DevOps adapters.

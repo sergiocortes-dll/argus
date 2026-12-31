@@ -7,6 +7,7 @@ mod bench;
 mod blocks;
 mod builtins;
 mod canvas;
+mod check;
 mod cli;
 mod clipboard;
 mod config;

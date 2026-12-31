@@ -52,7 +52,7 @@ impl Tool for RunCommand {
     }
 }
 
-fn shell(command: &str) -> Command {
+pub fn shell(command: &str) -> Command {
     if cfg!(windows) {
         let mut cmd = Command::new("powershell.exe");
         cmd.args([
@@ -85,17 +85,7 @@ pub fn run_process(mut cmd: Command, timeout: Duration, cancel: &Cancel) -> Resu
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
+    detach(&mut cmd);
     let mut child = cmd
         .spawn()
         .map_err(|error| format!("cannot start the shell: {error}"))?;
@@ -137,6 +127,49 @@ pub fn run_process(mut cmd: Command, timeout: Duration, cancel: &Cancel) -> Resu
     }
 }
 
+fn detach(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+}
+
+// A server or a browser: it runs until it is dropped, then dies with everything it started.
+pub struct Background {
+    child: Child,
+    _tie: Option<Tie>,
+}
+
+impl Background {
+    pub fn start(mut cmd: Command, log: &std::path::Path) -> std::io::Result<Self> {
+        let file = std::fs::File::create(log)?;
+        cmd.stdin(Stdio::null())
+            .stdout(file.try_clone()?)
+            .stderr(file);
+        detach(&mut cmd);
+        let child = cmd.spawn()?;
+        let tie = Tie::new(&child);
+        Ok(Self { child, _tie: tie })
+    }
+
+    pub fn ended(&mut self) -> bool {
+        !matches!(self.child.try_wait(), Ok(None))
+    }
+}
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        kill(&mut self.child);
+    }
+}
+
 #[derive(Debug)]
 pub struct Ended {
     pub code: Option<i32>,
@@ -154,17 +187,7 @@ pub fn stream_process(
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
+    detach(&mut cmd);
     let mut child = cmd
         .spawn()
         .map_err(|error| format!("cannot start {:?}: {error}", cmd.get_program()))?;

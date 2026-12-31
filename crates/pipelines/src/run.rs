@@ -58,6 +58,10 @@ impl State {
             .rev()
             .filter_map(|stage| stage.cwd.as_deref())
             .find_map(|cwd| render(cwd, &self.vars).ok())
+            .or_else(|| {
+                let input = pipeline.inputs.iter().find(|i| pipeline.is_folder(i))?;
+                self.vars.get(&input.name).cloned()
+            })
             .map(PathBuf::from)
             .filter(|dir| dir.is_dir())
     }

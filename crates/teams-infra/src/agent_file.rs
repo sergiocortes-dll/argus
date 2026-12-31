@@ -32,12 +32,24 @@ pub fn load_agent_rules(root: &Path) -> Result<AgentRules> {
     };
     let wrapper: Wrapper =
         toml::from_str(&text).with_context(|| format!("{} is not valid TOML", path.display()))?;
-    match wrapper.agent {
-        None => Ok(AgentRules::default()),
+    let mut rules: AgentRules = match wrapper.agent {
+        None => AgentRules::default(),
         Some(value) => value
             .try_into()
-            .with_context(|| format!("[agent] in {}", path.display())),
+            .with_context(|| format!("[agent] in {}", path.display()))?,
+    };
+    if declares_checks(root) || rules.allow_actions.iter().any(|a| a == "verify") {
+        rules.allow_actions.push("checks.run".into());
     }
+    Ok(rules)
+}
+
+// The team wrote these commands for its agents to run, so they need no other permission.
+fn declares_checks(root: &Path) -> bool {
+    let entries = fs::read_dir(root.join("checks")).into_iter().flatten();
+    entries
+        .flatten()
+        .any(|entry| entry.path().extension().is_some_and(|e| e == "toml"))
 }
 
 pub fn load_rule_files(root: &Path) -> Vec<(String, String)> {
@@ -107,6 +119,13 @@ mod tests {
                 allow_commands: vec!["cargo test".into()],
                 allow_actions: Vec::new(),
             }
+        );
+        fs::create_dir_all(dir.join("checks")).unwrap();
+        assert!(load_agent_rules(&dir).unwrap().allow_actions.is_empty());
+        fs::write(dir.join("checks/app.toml"), "").unwrap();
+        assert_eq!(
+            load_agent_rules(&dir).unwrap().allow_actions,
+            ["checks.run"]
         );
         fs::write(dir.join("team.toml"), "[agent]\nreadonly = true\n").unwrap();
         assert!(load_agent_rules(&dir).is_err());

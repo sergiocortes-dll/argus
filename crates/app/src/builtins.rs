@@ -11,6 +11,8 @@ struct Spec {
     args: &'static [&'static str],
 }
 
+pub(crate) const CHECK: &str = "checks.run";
+
 const SPECS: &[Spec] = &[
     Spec {
         name: "task.list",
@@ -88,6 +90,19 @@ const SPECS: &[Spec] = &[
         args: &["worktree", "rm", "{task}", "{repo}"],
     },
     Spec {
+        name: CHECK,
+        description: "Check a worktree the way the team declared for its repository: code, tests and, for a web app, the journeys in .argus/journeys followed in a real browser. New tests and journeys also run without the change, to show that they prove it.",
+        inputs: &[
+            ("workdir", "The worktree folder", true),
+            (
+                "evidence",
+                "Folder of the pipeline run that keeps the report; leave it out",
+                false,
+            ),
+        ],
+        args: &["check", "run", "{workdir}", "--evidence?{evidence}"],
+    },
+    Spec {
         name: "deliver",
         description: "Commit a task worktree's changes, push its branch and open a pull request to its base branch. Never forces; refuses the base branch and folders that are not task worktrees.",
         inputs: &[
@@ -128,8 +143,9 @@ pub(crate) fn builtins(home: &Path, team: &str) -> Vec<Action> {
                     args,
                     env: vec![("ARGUS_HOME".into(), home.to_string_lossy().into_owned())],
                 },
-                timeout: Duration::from_secs(600),
-                read_only: spec.name.ends_with(".list") || spec.name == "git.status",
+                timeout: Duration::from_secs(if spec.name == CHECK { 7200 } else { 600 }),
+                read_only: spec.name.ends_with(".list")
+                    || matches!(spec.name, "git.status" | CHECK),
                 inputs: spec
                     .inputs
                     .iter()

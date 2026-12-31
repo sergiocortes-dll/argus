@@ -101,11 +101,14 @@ Each team is a folder of plain files:
 |---|---|
 | `rules/` | Instructions every agent gets |
 | `actions/` | Your scripts, each with a small `.toml` describing its inputs |
+| `checks/` | How to check each repository, in `.toml` |
 | `pipelines/` | Stages, gates and prompts, in `.toml` |
 | `roles/` | Extra instructions for one kind of stage, such as a reviewer |
 | `runs/` | The record of every run |
 
-Add an action named `verify` that runs your tests and the generic pipeline runs it before the review. If it fails, its output goes back to the agent, which gets two attempts to fix the work before the pipeline stops. With `allow_actions = ["verify"]` under `[agent]` in `team.toml` the agent can run it too while it works, and also while it plans if the action says `read_only = true`. The settings, with their defaults, are in [`config.example.toml`](config.example.toml).
+Tell Argus how to check a repository and it checks the work of the agents before you see it: the code, the tests and, for a web app, journeys followed in a real browser, with pictures from before and after the change. Start with `argus check init <repo>`; [Checks](docs/checks.md) explains the rest. A failure goes back to the agent, which gets two attempts to fix it before the pipeline stops. A team action named `verify` that runs your tests works too.
+
+The settings, with their defaults, are in [`config.example.toml`](config.example.toml).
 
 ## Shortcuts
 

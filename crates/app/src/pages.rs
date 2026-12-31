@@ -41,11 +41,14 @@ pub(crate) enum Mark {
     Pending,
 }
 
+// One picture, or two to compare.
+pub(crate) type Row = Vec<(String, Arc<Picture>)>;
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Body {
     Prose(Vec<Block>),
     Lines(Vec<(String, LineKind)>),
-    Pictures(Vec<(String, Arc<Picture>)>),
+    Pictures(Vec<Row>),
 }
 
 impl Body {
@@ -271,6 +274,17 @@ pub(crate) fn title(instruction: &str) -> String {
     crate::screens::shorten(first, TITLE)
 }
 
+// The report without what the runner adds around it.
+fn report_text(output: &str) -> &str {
+    let text = match output.split_once('\n') {
+        Some((first, rest)) if first.starts_with("exit code") => rest,
+        _ => output,
+    };
+    text.split("\n[stderr]\nError: some checks failed")
+        .next()
+        .unwrap_or(text)
+}
+
 fn tabs(state: &State, pipeline: &Pipeline, changes: &str) -> Vec<Tab> {
     let mut tabs = Vec::new();
     if title(&state.instruction) != state.instruction.trim() {
@@ -286,6 +300,8 @@ fn tabs(state: &State, pipeline: &Pipeline, changes: &str) -> Vec<Tab> {
             continue;
         };
         let agent = matches!(stage.step, Step::Agent { .. });
+        let check =
+            matches!(&stage.step, Step::Action { action, .. } if action == crate::builtins::CHECK);
         let records = state.history.iter().rev();
         let run = records
             .filter(|record| record.stage == stage.name)
@@ -295,6 +311,8 @@ fn tabs(state: &State, pipeline: &Pipeline, changes: &str) -> Vec<Tab> {
             run: run.clone(),
             body: if agent {
                 Body::Prose(markdown::parse(output))
+            } else if check {
+                Body::Prose(markdown::parse(report_text(output)))
             } else {
                 plain(output)
             },
@@ -334,12 +352,15 @@ fn detail(root: &Path, id: &str) -> Result<Detail> {
     });
     let mut tabs = tabs(&state, &pipeline, &changes);
     let changed = folder.map_or_else(Vec::new, |dir| changed_pictures(&dir, &changes));
-    let pictures = pictures(&store.evidence_dir(id)?, changed);
-    if !pictures.is_empty() {
+    let evidence = store.evidence_dir(id)?;
+    let mut rows = checked_pictures(&evidence);
+    rows.extend(pictures(&evidence, changed));
+    rows.truncate(MAX_PICTURES);
+    if !rows.is_empty() {
         tabs.push(Tab {
             name: "screenshots".into(),
             run: None,
-            body: Body::Pictures(pictures),
+            body: Body::Pictures(rows),
         });
     }
     let waiting = state.waiting_on(&pipeline);
@@ -439,7 +460,17 @@ fn changed_pictures(dir: &Path, changes: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-fn pictures(evidence: &Path, changed: Vec<PathBuf>) -> Vec<(String, Arc<Picture>)> {
+fn show(path: &Path, name: String) -> Option<(String, Arc<Picture>)> {
+    match picture(path) {
+        Ok(picture) => Some((name, Arc::new(picture))),
+        Err(error) => {
+            log::warn!("{}: {error:#}", path.display());
+            None
+        }
+    }
+}
+
+fn pictures(evidence: &Path, changed: Vec<PathBuf>) -> Vec<Row> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(evidence)
         .into_iter()
         .flatten()
@@ -451,17 +482,38 @@ fn pictures(evidence: &Path, changed: Vec<PathBuf>) -> Vec<(String, Arc<Picture>
     paths
         .iter()
         .take(MAX_PICTURES)
-        .filter_map(|path| match picture(path) {
-            Ok(picture) => {
-                let name = path.file_name()?.to_string_lossy().into_owned();
-                Some((name, Arc::new(picture)))
-            }
-            Err(error) => {
-                log::warn!("{}: {error:#}", path.display());
-                None
-            }
+        .filter_map(|path| {
+            let name = path.file_name()?.to_string_lossy().into_owned();
+            Some(vec![show(path, name)?])
         })
         .collect()
+}
+
+// What the last checks saw. A journey that also ran without the change starts with both ends.
+fn checked_pictures(evidence: &Path) -> Vec<Row> {
+    let Some((dir, report)) = crate::check::latest(evidence) else {
+        return Vec::new();
+    };
+    let mut rows = Vec::new();
+    for check in &report.checks {
+        let shown = |shot: &checks::Shot, what: &str| {
+            show(&dir.join(&shot.file), format!("{} · {what}", check.name))
+        };
+        let mut shots = check.shots.as_slice();
+        let before = check.before.as_ref().and_then(|b| b.shots.last());
+        if let (Some(before), Some((after, rest))) = (before, shots.split_last()) {
+            let pair = [shown(before, "before"), shown(after, "after")];
+            rows.push(pair.into_iter().flatten().collect());
+            shots = rest;
+        }
+        let single = |shot| Some(vec![shown(shot, &shot.name)?]);
+        rows.extend(shots.iter().filter_map(single));
+        if rows.len() >= MAX_PICTURES {
+            break;
+        }
+    }
+    rows.retain(|row: &Row| !row.is_empty());
+    rows
 }
 
 fn work(root: &Path, team: &Team) -> Work {
@@ -781,8 +833,8 @@ mod tests {
         assert_eq!(changed_pictures(&dir, changes), [path]);
         let found = pictures(&dir, Vec::new());
         assert_eq!(found.len(), 1);
-        assert_eq!((found[0].1.width, found[0].1.height), (1400, 1));
-        assert_eq!(found[0].1.rgba[..4], [10, 20, 30, 255]);
+        assert_eq!((found[0][0].1.width, found[0][0].1.height), (1400, 1));
+        assert_eq!(found[0][0].1.rgba[..4], [10, 20, 30, 255]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
