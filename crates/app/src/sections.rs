@@ -6,7 +6,7 @@ use crate::factory::{Factory, Hit, Screen};
 use crate::layout::Area;
 use crate::pages::Page as Data;
 use crate::panel::Pick;
-use crate::screens::{Page, ago, back_link, heading, notice, run_card, shorten};
+use crate::screens::{Page, ago, back_link, heading, notice, run_card};
 use crate::shortcuts::Action;
 
 type At = (f32, f32, f32);
@@ -280,7 +280,7 @@ pub(crate) fn agents(c: &mut Page<'_>, factory: &Factory, (x, y, w): At, now: u6
         thousands(output)
     );
     y = hint(c, (x, y, w), &total);
-    for run in &data.runs {
+    for (title, run) in &data.runs {
         let (word, color) = match run.outcome {
             Outcome::Running => ("working", ACCENT),
             Outcome::Done => ("done", GOOD),
@@ -296,7 +296,7 @@ pub(crate) fn agents(c: &mut Page<'_>, factory: &Factory, (x, y, w): At, now: u6
             thousands(run.output_tokens)
         );
         let item = Row {
-            title: &shorten(&run.instruction, 200),
+            title,
             detail: &detail,
             right: (word, color),
             hit: Some(Hit::Pick(Pick::Run(run.id.clone()))),

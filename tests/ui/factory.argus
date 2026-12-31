@@ -35,8 +35,11 @@ shot form
 click-text Start
 wait-for Approve the draft
 wait-for test 1 passed
-expect with two lines
 expect ● check
+click-text instruction
+wait-for with two lines
+click-text check
+wait-for test 1 passed
 shot run
 key right
 wait-for screen.png

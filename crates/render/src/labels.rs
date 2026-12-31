@@ -22,6 +22,7 @@ pub struct Label {
     pub wrap: bool,
     pub spans: Vec<Span>,
     pub clip: [f32; 4],
+    pub height: f32,
 }
 
 const LINE_HEIGHT: f32 = 1.45;
@@ -218,6 +219,7 @@ mod tests {
                 mono: false,
             }],
             clip: [0.0, 0.0, 1000.0, 1000.0],
+            height: 0.0,
         }
     }
 

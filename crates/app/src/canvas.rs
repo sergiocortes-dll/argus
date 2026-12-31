@@ -12,7 +12,44 @@ pub(crate) const ACCENT: [u8; 3] = [0x5c, 0xa7, 0xff];
 pub(crate) const ACCENT_BG: [u8; 3] = [0x2f, 0x6f, 0xc4];
 pub(crate) const GOOD: [u8; 3] = [0x98, 0xc3, 0x79];
 pub(crate) const WARN: [u8; 3] = [0xe5, 0xb5, 0x67];
+pub(crate) const ON_ACCENT: [u8; 3] = [0xfe, 0xfe, 0xfe];
 pub(crate) const BAD: [u8; 3] = [0xe0, 0x6c, 0x75];
+
+// The colors above belong to the default theme; other themes shift them.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Tones {
+    background: [u8; 3],
+    text: [u8; 3],
+}
+
+impl Tones {
+    pub(crate) fn new(background: [u8; 3], text: [u8; 3]) -> Self {
+        Self { background, text }
+    }
+
+    fn mix(self, part: f32) -> [u8; 3] {
+        std::array::from_fn(|i| {
+            let (from, to) = (f32::from(self.background[i]), f32::from(self.text[i]));
+            (from + (to - from) * part).round() as u8
+        })
+    }
+
+    fn light(self) -> bool {
+        self.background.iter().map(|v| u32::from(*v)).sum::<u32>() > 3 * 128
+    }
+
+    pub(crate) fn of(self, color: [u8; 3]) -> [u8; 3] {
+        match color {
+            TEXT => self.mix(1.0),
+            MUTED => self.mix(0.62),
+            SURFACE => self.mix(0.05),
+            RAISED => self.mix(0.1),
+            BORDER => self.mix(0.14),
+            ACCENT | GOOD | WARN | BAD if self.light() => color.map(|v| (f32::from(v) * 0.6) as u8),
+            color => color,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Ink {
@@ -32,6 +69,7 @@ pub(crate) struct Canvas<'a> {
     pub clip: Area,
     pub unit: f32,
     pub body: f32,
+    pub tones: Tones,
 }
 
 impl Canvas<'_> {
@@ -56,7 +94,7 @@ impl Canvas<'_> {
             y: top.round(),
             w: area.w.round(),
             h: (bottom - top).round(),
-            color,
+            color: self.tones.of(color),
             radius: if whole { radius * self.unit } else { 0.0 },
         });
     }
@@ -73,7 +111,18 @@ impl Canvas<'_> {
         self.rect(inner, fill, 7.0);
     }
 
-    fn label(&self, x: f32, y: f32, width: f32, size: f32, wrap: bool, spans: Vec<Span>) -> Label {
+    fn label(
+        &self,
+        x: f32,
+        y: f32,
+        width: f32,
+        size: f32,
+        wrap: bool,
+        mut spans: Vec<Span>,
+    ) -> Label {
+        for span in &mut spans {
+            span.color = self.tones.of(span.color);
+        }
         let clip = self.clip;
         Label {
             x: x.round(),
@@ -83,10 +132,12 @@ impl Canvas<'_> {
             wrap,
             spans,
             clip: [clip.x, clip.y, clip.w, clip.h],
+            height: 0.0,
         }
     }
 
-    pub(crate) fn push(&mut self, label: Label, height: f32) {
+    pub(crate) fn push(&mut self, mut label: Label, height: f32) {
+        label.height = height;
         let clip = self.clip;
         if label.y + height > clip.y && label.y < clip.y + clip.h {
             self.labels.push(label);
@@ -156,7 +207,7 @@ impl Canvas<'_> {
     }
 
     pub(crate) fn button(&mut self, x: f32, y: f32, text: &str, primary: bool, hit: Hit) -> f32 {
-        let ink = self.ink(TEXT, 1.0, primary);
+        let ink = self.ink(if primary { ON_ACCENT } else { TEXT }, 1.0, primary);
         let pad = 14.0 * self.unit;
         let area = Area {
             x,
@@ -167,7 +218,7 @@ impl Canvas<'_> {
         let hot = self.hit(area, hit);
         let (fill, border) = match (primary, hot) {
             (true, false) => (ACCENT_BG, ACCENT_BG),
-            (true, true) => (ACCENT_BG, TEXT),
+            (true, true) => (ACCENT_BG, ON_ACCENT),
             (false, false) => (SURFACE, BORDER),
             (false, true) => (RAISED, ACCENT),
         };
@@ -179,5 +230,22 @@ impl Canvas<'_> {
 
     pub(crate) fn button_height(&self) -> f32 {
         (self.body * 1.45 + 14.0 * self.unit).round()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_colors_follow_the_theme() {
+        let dark = Tones::new([32, 37, 48], [216, 220, 227]);
+        assert_eq!(dark.of(TEXT), [216, 220, 227]);
+        assert_eq!(dark.of(SURFACE), [41, 46, 57]);
+        assert_eq!(dark.of(ACCENT), ACCENT);
+        let light = Tones::new([250; 3], [20; 3]);
+        assert!(light.of(SURFACE)[0] < 250);
+        assert!(light.of(ACCENT)[2] < ACCENT[2]);
+        assert_eq!(light.of(ON_ACCENT), ON_ACCENT);
     }
 }

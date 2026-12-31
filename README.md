@@ -8,7 +8,15 @@ A GPU-rendered terminal that doubles as a software factory: you plan and give on
 - **Everything is recorded.** Each run keeps its messages, tool calls, approvals and output, live or later.
 - **Bring your own agent.** Claude Code, the Anthropic API, OpenAI-compatible servers such as Ollama, or any command that reads a prompt and prints a reply.
 
-It is also a terminal for daily use: tabs, splits, search, clickable links and command blocks.
+Argus opens on **Home**: what waits for your approval, what is in progress and what finished lately. The sidebar has the rest, each on its own page:
+
+| Page | What it shows |
+|---|---|
+| Work | Open tasks, their worktrees and the team's repositories |
+| Pipelines | The stages of each pipeline, every run and the team's actions |
+| Agents | Who does each stage and what each run cost |
+| Docs | The rules, pipelines and guides of the team and its repositories |
+| Terminal | Tabs, splits, search, clickable links and command blocks, for daily use |
 
 > Argus is young (v0.3). It is developed and tested on Windows; the macOS and Linux packages are built and tested in CI, with real shells, but have not been tried by hand.
 
@@ -56,7 +64,7 @@ You need [git](https://git-scm.com), a GitHub repository you can push to, and an
    argus worktree new T-1 your-repo
    ```
 
-   Or press `Ctrl+Shift+K` in the app and pick "new task": it asks for the id, title and type, and then creates the worktree and opens it.
+   In the app: **Work → New task**.
 
 4. Start the pipeline:
 
@@ -81,7 +89,9 @@ You need [git](https://git-scm.com), a GitHub repository you can push to, and an
 
 If a stage fails, fix the cause and run `argus pipeline retry <run>`: it continues from that stage and keeps the finished work. Argus checks the git sign-in before it starts, so an expired one stops the run before any agent works.
 
-You can do steps 4 to 7 inside the app too, with `Ctrl+Shift+P`. Open a running pipeline there and pick "watch it work" to see the agent live, even when it was started from another terminal. `argus --help` lists every command.
+Everything after step 2 can be done in the app. **New work** opens a form for the instruction, as long as you need. The page of a run shows its stages, the plan, the changes, the output of the checks and the screenshots, next to the buttons to approve, send back with comments or try again. **Watch it work** shows the agent live, even when the run was started from another terminal. `argus --help` lists every command.
+
+An action can leave screenshots for the run's page: give it `{evidence}`, the folder of the run, as an input and save `.png` files there. PNG files among the changes are shown too.
 
 ## Make it yours
 
@@ -103,6 +113,9 @@ Defaults on Windows and Linux. On macOS most use `Cmd` instead of `Ctrl+Shift`. 
 
 | Keys | Action |
 |---|---|
+| `Ctrl+Shift+H`, `Ctrl+Shift+B` | Switch between Home and the terminal, show or hide the sidebar |
+| `Tab`, `Enter`, `Esc`, `1`…`6` | On a page: move, open, go back, go to a section |
+| `Ctrl+Enter` | Send a form |
 | `Ctrl+Shift+T`, `Ctrl+Shift+W` | New tab, close pane |
 | `Ctrl+Tab`, `Ctrl+1`…`9` | Next tab, go to a tab |
 | `Ctrl+Shift+D`, `Ctrl+Shift+E` | Split right, split down |

@@ -38,7 +38,9 @@ impl GitCli {
         let new = ["ls-files", "--others", "--exclude-standard", "-z"];
         for name in self.run(Some(dir), new)?.split('\0') {
             if !name.is_empty() {
-                text.push('\n');
+                if !text.is_empty() {
+                    text.push('\n');
+                }
                 text.push_str(&added_file(dir, name));
             }
         }

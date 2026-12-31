@@ -241,6 +241,16 @@ Goal: the developer plans and sends one instruction; agents do the rest inside t
 - F14-1 ✅ The agent writes the title of the commit, the pull request and its comment.
 - F14-2 ✅ Argus gives the agent the titles of the recent commits, so its titles keep the repository's format.
 
+### Phase 15 — Factory v2, part 1: the app
+- F15-1 ✅ Argus opens on Home, with a sidebar (a bar at the top of a narrow window): Home, Work, Pipelines, Agents, Docs, Terminal.
+- F15-2 ✅ Home lists what waits for approval, what is in progress and what is recent, and refreshes itself.
+- F15-3 ✅ The page of a run: stages, instruction, plan, changes, checks, review and screenshots; approve, send back with comments, end, try again.
+- F15-4 ✅ New work and new task start from forms with multi-line text.
+- F15-5 ✅ Proportional text, rounded boxes and pictures in the renderer; page colors follow the theme.
+- F15-6 ✅ Every page works with the keyboard and the mouse, and has UI scripts.
+
+Next parts, in order: own checks with evidence, a graph of documents, a lead with its team and two reviewers, watching pull requests, training. Each starts when the one before is delivered.
+
 ### Later
 MCP client (`rmcp`), AI autocomplete, shareable themes, GitLab / Azure DevOps adapters.
 

@@ -20,6 +20,7 @@ const PICTURE_WIDTH: u32 = 1400;
 const MAX_DOCS: usize = 300;
 const MAX_DOC_BYTES: u64 = 1_000_000;
 const RUNS_SHOWN: usize = 40;
+const TITLE: usize = 150;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Card {
@@ -145,7 +146,7 @@ pub(crate) struct ProfileRow {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Agents {
     pub profiles: Vec<ProfileRow>,
-    pub runs: Vec<runs::Summary>,
+    pub runs: Vec<(String, runs::Summary)>,
     pub total: usize,
     pub tokens: (u64, u64),
 }
@@ -265,8 +266,20 @@ fn diff(text: &str) -> Body {
     Body::Lines(lines.collect())
 }
 
+pub(crate) fn title(instruction: &str) -> String {
+    let first = instruction.trim().lines().next().unwrap_or_default();
+    crate::screens::shorten(first, TITLE)
+}
+
 fn tabs(state: &State, pipeline: &Pipeline, changes: &str) -> Vec<Tab> {
     let mut tabs = Vec::new();
+    if title(&state.instruction) != state.instruction.trim() {
+        tabs.push(Tab {
+            name: "instruction".into(),
+            run: None,
+            body: Body::Prose(markdown::parse(&state.instruction)),
+        });
+    }
     for stage in &pipeline.stages {
         let var = |suffix: &str| state.vars.get(&format!("{}.{suffix}", stage.name));
         let Some(output) = var("output").filter(|o| !o.trim().is_empty()) else {
@@ -541,12 +554,29 @@ fn agents(root: &Path, settings: &AgentSettings) -> Agents {
             stages: stages.remove(&profile.name).unwrap_or_default(),
         })
         .collect();
+    let mut stages: BTreeMap<String, String> = BTreeMap::new();
+    for state in pipelines::RunStore::new(root).list() {
+        for record in &state.history {
+            if let Some(run) = &record.run {
+                let name = format!("{} · {}", record.stage, title(&state.instruction));
+                stages.insert(run.clone(), name);
+            }
+        }
+    }
     let mut runs = runs::RunStore::new(root).list();
+    runs.retain(|run| run.engine != "action");
     let total = runs.len();
     let tokens = runs.iter().fold((0, 0), |(input, output), run| {
         (input + run.input_tokens, output + run.output_tokens)
     });
     runs.truncate(RUNS_SHOWN);
+    let runs = runs
+        .into_iter()
+        .map(|run| {
+            let name = stages.remove(&run.id);
+            (name.unwrap_or_else(|| title(&run.instruction)), run)
+        })
+        .collect();
     Agents {
         profiles,
         runs,

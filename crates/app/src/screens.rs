@@ -2,7 +2,7 @@ use pipelines::Status;
 use render::{GridPlacement, Image, Renderer, Span};
 use terminal_infra::{Key, NamedKey};
 
-use crate::canvas::{ACCENT, BAD, BORDER, Canvas, GOOD, MUTED, RAISED, SURFACE, TEXT, WARN};
+use crate::canvas::{ACCENT, BAD, BORDER, Canvas, GOOD, MUTED, RAISED, SURFACE, TEXT, Tones, WARN};
 use crate::factory::{Factory, Hit, Screen};
 use crate::form;
 use crate::layout::Area;
@@ -35,6 +35,7 @@ pub(crate) struct Scene<'a> {
     pub renderer: &'a mut Renderer,
     pub frame: &'a mut FrameData,
     pub metrics: Metrics,
+    pub tones: Tones,
     pub scale: f32,
     pub body: f32,
     pub pointer: Option<(f32, f32)>,
@@ -215,7 +216,7 @@ pub(crate) fn run_card(c: &mut Page<'_>, card: &Card, (x, y, w): (f32, f32, f32)
         area.x + pad,
         y,
         width - badge - pad,
-        &shorten(&card.instruction, 300),
+        &pages::title(&card.instruction),
         strong,
     );
     let right = area.x + area.w - pad - badge;
@@ -505,6 +506,7 @@ fn mono(
     area: Area,
     scroll: f32,
     m: Metrics,
+    tones: Tones,
     frame: &mut FrameData,
 ) -> f32 {
     let (cols, rows) = view::grid_size(area, m.cell);
@@ -519,6 +521,7 @@ fn mono(
             LineKind::Removed => BAD,
             LineKind::Header => ACCENT,
         };
+        let color = tones.of(color);
         let length = text.chars().count();
         let folds = length.div_ceil(cols).max(1);
         if total + folds > first && total < first + rows {
@@ -568,7 +571,7 @@ fn run_header(
         return (y + c.line_height(small), None);
     };
     let title = vec![Span {
-        text: shorten(&detail.card.instruction, 260),
+        text: pages::title(&detail.card.instruction),
         color: TEXT,
         bold: true,
         mono: false,
@@ -617,8 +620,8 @@ fn decision(
     let u = c.unit;
     let buttons = run_buttons(detail);
     let reason = match detail.card.status {
-        Status::Waiting | Status::Failed | Status::Rejected => Some(detail.card.detail.as_str()),
-        _ => None,
+        Status::Done if detail.url.is_none() => None,
+        _ => Some(detail.card.detail.as_str()),
     };
     if buttons.is_empty() && reason.is_none() {
         return y;
@@ -786,6 +789,7 @@ fn draw_once(factory: &mut Factory, scene: &mut Scene<'_>) -> (bool, Option<Area
         clip: area,
         unit: scene.scale,
         body: scene.body,
+        tones: scene.tones,
     };
     let shown = (scene.preedit, scene.team.as_deref(), scene.now);
     let header = factory.header;
@@ -804,7 +808,7 @@ fn draw_once(factory: &mut Factory, scene: &mut Scene<'_>) -> (bool, Option<Area
         topbar(&mut c, factory, bar(size.0 as f32, area.y));
     }
     if let (Some((area, scroll)), Some(Body::Lines(lines))) = (drawn.lines, tab_body(factory)) {
-        drawn.bottom += mono(lines, area, scroll, scene.metrics, frame);
+        drawn.bottom += mono(lines, area, scroll, scene.metrics, scene.tones, frame);
     }
     let bottom = drawn.bottom + 24.0 * scene.scale + factory.scroll;
     factory.overflow = (bottom - area.y - area.h).max(0.0);
@@ -1051,7 +1055,10 @@ mod tests {
             .map(|t| (t.to_string(), LineKind::Plain))
             .collect();
         let mut frame = FrameData::default();
-        assert_eq!(mono(&lines, area, 40.0, m, &mut frame), 80.0);
+        assert_eq!(
+            mono(&lines, area, 40.0, m, Tones::new([0; 3], TEXT), &mut frame),
+            80.0
+        );
         let text: String = frame.cells.iter().map(|c| c.ch).collect();
         assert_eq!(text, "efghtwo ");
     }

@@ -110,7 +110,8 @@ impl Field {
     }
 }
 
-fn label(field: &Field, preedit: Option<&str>, area: Area, size: f32, clip: Area) -> Label {
+fn label(c: &Page<'_>, field: &Field, preedit: Option<&str>, area: Area) -> Label {
+    let clip = c.clip;
     let mut text = field.text.clone();
     if let Some(preedit) = preedit {
         text.insert_str(field.caret, preedit);
@@ -121,15 +122,16 @@ fn label(field: &Field, preedit: Option<&str>, area: Area, size: f32, clip: Area
         x: area.x.round(),
         y: area.y.round(),
         width: area.w,
-        size,
+        size: c.body,
         wrap: true,
         spans: vec![Span {
             text,
-            color: TEXT,
+            color: c.tones.of(TEXT),
             bold: false,
             mono: false,
         }],
         clip: [clip.x, clip.y, clip.w, clip.h],
+        height: 0.0,
     }
 }
 
@@ -190,7 +192,7 @@ pub(crate) fn draw(
             };
             let active = index == at;
             let composing = preedit.filter(|_| active);
-            let shown = label(field, composing, inner, c.body, c.clip);
+            let shown = label(c, field, composing, inner);
             let line = c.line_height(c.ink(TEXT, 1.0, false));
             let (_, height) = c.renderer.measure(&shown);
             let area = Area {

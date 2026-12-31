@@ -176,13 +176,8 @@ impl FrameData {
                 || y >= covered.y + covered.h
         };
         self.labels.retain(|label| {
-            let lines = if label.wrap {
-                f32::MAX
-            } else {
-                label.size * 1.45
-            };
             let top = label.y.max(label.clip[1]);
-            let bottom = (label.y + lines).min(label.clip[1] + label.clip[3]);
+            let bottom = (label.y + label.height).min(label.clip[1] + label.clip[3]);
             apart([label.x, top, label.width, bottom - top])
         });
         self.images.retain(|image| apart(image.area));
@@ -834,6 +829,8 @@ impl App {
         let pointer = (!covered || !content.contains(x, y)).then_some((x, y));
         let team = self.teams.as_ref().and_then(|t| t.active.as_ref());
         let team = team.map(|team| team.name.to_string());
+        let text = self.settings.palette.foreground;
+        let tones = canvas::Tones::new(self.next.background, [text.r, text.g, text.b]);
         let Some(renderer) = &mut self.renderer else {
             return;
         };
@@ -841,6 +838,7 @@ impl App {
             renderer,
             frame: &mut self.next,
             metrics: m,
+            tones,
             scale: self.scale,
             body: self.settings.font.size * self.scale,
             pointer,

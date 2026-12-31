@@ -1,0 +1,45 @@
+wait-for PS C:\
+key ctrl+shift+h
+wait-for Welcome to Argus
+click-text Choose or create a team
+type acme
+key enter
+wait-for No runs yet
+expect Nothing is waiting for you.
+key 6
+expect-not No runs yet
+type cd '{home}/teams/acme'
+key enter
+wait-blocks 1
+type 'actions','pipelines' | ForEach-Object { New-Item -ItemType Directory -Force $_ | Out-Null }
+key enter
+wait-blocks 2
+type Set-Content actions/flaky.ps1 'Start-Sleep 4; $mark = "$env:ARGUS_INPUT_TO/tried"; if (Test-Path $mark) { "second time is fine" } else { Set-Content $mark x; "no network"; exit 3 }'; Set-Content actions/flaky.toml "description = 'Fails once'`nrun = 'flaky.ps1'`n[[inputs]]`nname = 'to'"
+key enter
+wait-blocks 3
+type Set-Content pipelines/flaky.toml "description = 'Fails once'`n[[stages]]`nname = 'fetch'`naction = 'flaky'`ninputs = { to = '{evidence}' }"
+key enter
+wait-blocks 4
+key ctrl+shift+h
+click-text New work
+wait-for What should be done?
+type Fetch the data
+key ctrl+enter
+wait-for ● fetch
+click-text ‹ Home
+wait-for In progress
+expect-not Recent
+wait-for Recent
+expect-not In progress
+expect failed
+shot failed-home
+click-text Fetch the data
+wait-for Try again
+expect no network
+shot failed-run
+click-text Try again
+wait-for working
+wait-for ✓ fetch
+expect second time is fine
+expect-not Try again
+shot retried
