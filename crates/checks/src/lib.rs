@@ -97,14 +97,25 @@ struct Server {
 
 impl Server {
     fn start(web: &Web, dir: &Path, log: PathBuf) -> Result<Self> {
-        let port = free_port()?;
+        // Another program can take a free port before the app does, so a busy one is changed for another.
+        let busy = |port: &u16| {
+            let target = address(&web.url.replace("{port}", &port.to_string()));
+            target.is_ok_and(|(host, port)| reachable(&(plain(&host), port)))
+        };
+        let mut port = free_port()?;
+        for _ in 0..5 {
+            if !web.url.contains("{port}") || !busy(&port) {
+                break;
+            }
+            port = free_port()?;
+        }
         let fixed = |text: &str| text.replace("{port}", &port.to_string());
         let mut cmd = shell(&fixed(&web.run));
         environment(&mut cmd, dir);
         cmd.env("PORT", port.to_string());
         let url = fixed(&web.url);
         let (host, port) = address(&url)?;
-        let target = (host.trim_matches(['[', ']']).to_string(), port);
+        let target = (plain(&host), port);
         if reachable(&target) {
             bail!("something else already answers at {url}");
         }
@@ -159,7 +170,13 @@ fn reachable(target: &(String, u16)) -> bool {
     addresses
         .into_iter()
         .flatten()
-        .any(|a| TcpStream::connect_timeout(&a, Duration::from_millis(500)).is_ok())
+        .filter_map(|a| TcpStream::connect_timeout(&a, Duration::from_millis(500)).ok())
+        // A connection to a free port can end up talking to itself.
+        .any(|stream| stream.local_addr().ok() != stream.peer_addr().ok())
+}
+
+fn plain(host: &str) -> String {
+    host.trim_matches(['[', ']']).to_string()
 }
 
 struct Walk {

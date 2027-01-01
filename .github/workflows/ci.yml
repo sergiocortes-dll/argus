@@ -39,7 +39,7 @@ jobs:
       - name: Report failed tests
         if: failure()
         shell: bash
-        run: grep -aE -A4 '^test .* FAILED|panicked at' test.txt | grep -v '^--' | head -40 | sed 's/^/::error title=test::/' || true
+        run: grep -aE -A4 '^test .* FAILED|panicked at' test.txt | grep -v '^--' | head -60 | tr -d '\r' | sed 's/%/%25/g' | awk '{ text = text $0 "%0A" } END { print "::error title=test::" text }' || true
 
   runtime:
     runs-on: windows-latest
