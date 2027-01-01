@@ -123,7 +123,7 @@ const PAGE: &str = r#"<!doctype html><title>Sum</title>
 <button id="go">Calculate</button> <button disabled>Print</button>
 <button onclick="document.body.insertAdjacentHTML('beforeend', '<div id=veil>Wait</div>')">Block</button>
 <button onclick="nope()">Break</button>
-<p>Result: <output id="out">none</output></p>
+<b id="empty"></b><p>Result: <output id="out">none</output></p>
 <script>
 document.getElementById('go').onclick = () => setTimeout(() => {
   const [a, b] = ['a', 'b'].map((id) => Number(document.getElementById(id).value));
@@ -208,6 +208,7 @@ fn a_journey_fails_where_a_person_could_not_go_on() {
     for (name, steps) in [
         ("covered", "click Block\nclick Calculate"),
         ("disabled", "click Print"),
+        ("empty", "expect-at css:#empty = 5"),
         ("missing", "click Save"),
         ("option", "choose Kind = divide"),
         ("route", "open /nowhere"),
@@ -227,6 +228,7 @@ fn a_journey_fails_where_a_person_could_not_go_on() {
     for (name, expected) in [
         ("covered", "is covered by div#veil"),
         ("disabled", "is disabled"),
+        ("empty", "css:#empty says \"\", not \"5\""),
         ("missing", "nothing visible is called"),
         ("option", "its options are add, multiply"),
         ("route", "answered 404"),

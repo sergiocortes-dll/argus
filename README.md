@@ -101,12 +101,15 @@ Each team is a folder of plain files:
 |---|---|
 | `rules/` | Instructions every agent gets |
 | `actions/` | Your scripts, each with a small `.toml` describing its inputs |
+| `docs/` | The documents of each piece of work, and your own |
 | `checks/` | How to check each repository, in `.toml` |
 | `pipelines/` | Stages, gates and prompts, in `.toml` |
 | `roles/` | Extra instructions for one kind of stage, such as a reviewer |
 | `runs/` | The record of every run |
 
 Tell Argus how to check a repository and it checks the work of the agents before you see it: the code, the tests and, for a web app, journeys followed in a real browser, with pictures from before and after the change. Start with `argus check init <repo>`; [Checks](docs/checks.md) explains the rest. A failure goes back to the agent, which gets two attempts to fix it before the pipeline stops. A team action named `verify` that runs your tests works too.
+
+Every piece of work leaves its spec, plan, tasks, decisions and result in `docs/`, joined to its commits, pull request and files. You follow that route in the app, and agents search it before they plan: see [Documents](docs/documents.md).
 
 The settings, with their defaults, are in [`config.example.toml`](config.example.toml).
 

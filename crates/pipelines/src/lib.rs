@@ -4,8 +4,8 @@ mod template;
 
 pub use definition::{Input, Pipeline, Stage, Step, discover, find, parse, pipelines_dir};
 pub use run::{
-    Claim, Executor, Record, RunStore, State, Status, StepResult, advance, approve, reject, reopen,
-    retry, start,
+    Claim, Decision, Executor, Record, RunStore, State, Status, StepResult, advance, approve,
+    reject, reopen, retry, start,
 };
 pub use template::render;
 

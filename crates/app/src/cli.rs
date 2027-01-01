@@ -14,9 +14,9 @@ use teams_infra::{FsTeamStore, GitCli};
 
 use crate::teams::Env;
 
-pub(crate) const COMMANDS: [&str; 11] = [
+pub(crate) const COMMANDS: [&str; 12] = [
     "team", "repo", "task", "worktree", "git", "agent", "runs", "action", "pipeline", "mcp",
-    "check",
+    "check", "docs",
 ];
 const TOKEN_VAR: &str = "ARGUS_GIT_TOKEN";
 const AGENT_KEY_VAR: &str = "ARGUS_AGENT_KEY";
@@ -50,6 +50,7 @@ pub(crate) const USAGE: &str = "usage:
   argus runs list | show <id>
   argus action list | run <name> [input=value...]
   argus check init <repo> | run <worktree or task>
+  argus docs find <words, file, task or PR number...> | read <document> | build
   argus pipeline list | init <generic|tekus> | start <name> [input=value...] [--issue <repo>#<n>] -- [instruction...]
   argus pipeline status [<run>] | approve <run> | reject <run> [feedback...] | retry <run> | review <run>
   git login signs in to GitHub in the browser and connects the team (workspace: your user);
@@ -820,6 +821,24 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                 bail!("action {} failed", action.name);
             }
         }
+        ["docs", verb @ ("find" | "read" | "build"), ..] => {
+            let name = team()?;
+            let root = store.root(&name)?.context("team has no root")?;
+            let known = store.load(&name)?;
+            let words = p.words[2..].join(" ");
+            match verb {
+                "build" => {
+                    let count = crate::library::build(&root, &known)?;
+                    println!(
+                        "wrote the documents of {count} runs in {}",
+                        root.join("docs").display()
+                    );
+                }
+                _ if words.is_empty() => bail!("say what to {verb}"),
+                "find" => println!("{}", crate::library::open(&root, &known).find(&words)),
+                _ => println!("{}", crate::library::open(&root, &known).read(&words)?),
+            }
+        }
         ["check", "init", repo] => {
             let name = team()?;
             let root = store.root(&name)?.context("team has no root")?;
@@ -986,6 +1005,7 @@ mod tests {
             history: Vec::new(),
             check_failure: None,
             sent_back: 0,
+            decisions: Vec::new(),
         };
         let replied = crate::pipeline::answer_review(&env, &team, &pipeline, &mut state).unwrap();
         assert_eq!(replied, 0);

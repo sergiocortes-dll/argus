@@ -279,6 +279,10 @@ impl App {
             Pick::PipelineReject(id) => return self.ask_pipeline_feedback(&id),
             Pick::PipelineReview(id) => return self.review_pipeline(&id),
             Pick::PipelineRetry(id) => return self.retry_pipeline(&id),
+            Pick::Page(screen) => {
+                self.panel = None;
+                return self.show_screen(screen);
+            }
             Pick::Work => return self.open_work_panel(),
             Pick::NewTask => return self.ask_new_task(),
             Pick::WorktreeFor(task) => return self.pick_repository(&task, None),

@@ -104,6 +104,7 @@ wait 300
 shot small-terminal
 click-text Docs
 wait-for README.md
+key end
 click-text README.md
 wait-for GPU-rendered
 shot small-doc

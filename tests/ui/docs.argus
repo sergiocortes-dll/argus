@@ -1,0 +1,75 @@
+# Each run leaves its documents; the Docs page and the route of a run lead to them.
+wait-for PS C:\
+cli team new acme
+type cd '{home}'; New-Item -ItemType Directory src | Out-Null; git -C src init -q -b main; Set-Content src/tip.py 'x = 1'; git -C src add -A; git -C src -c user.name=t -c user.email=t@example.com commit -q -m first
+key enter
+wait-blocks 1
+cli repo add target/ui/docs/home/src --name src
+cli task new TIP-1 Add the tip --type fix
+cli worktree new TIP-1 src
+type cd '{home}/teams/acme'; New-Item -ItemType Directory -Force pipelines,actions,docs | Out-Null; Set-Content docs/guide.md "# How tips work`n`nA percentage."; Set-Content actions/edit.ps1 'Set-Content "$env:ARGUS_INPUT_WORKDIR/tip.py" "x = 2"; Add-Content $env:ARGUS_OUTPUT "pr_url=https://example.test/acme/src/pull/7"; "edited"'; Set-Content actions/edit.toml "description = 'Edit'`nrun = 'edit.ps1'`n[[inputs]]`nname = 'workdir'"
+key enter
+wait-blocks 2
+type Set-Content pipelines/small.toml "description = 'Edit it'`n[[inputs]]`nname = 'workdir'`nfolder = true`n[[stages]]`nname = 'edit'`naction = 'edit'`ninputs = { workdir = '{workdir}' }`ngate = 'Approve the edit'"
+key enter
+wait-blocks 3
+click-text Docs
+wait-for Each piece of work leaves
+expect docs/guide.md
+click-text Work
+wait-for Start work
+click-text Start work
+wait-for What should be done?
+type The tip is missing
+key enter
+type Add it to the total
+key ctrl+enter
+wait-for Approve the edit
+wait-for See its documents
+click-text Approve
+wait-for done
+click-text See its documents
+wait-for Asked
+expect Documents
+expect Delivered
+expect Pull request 7
+expect tip.py
+expect Decisions
+shot route
+resize 700 420
+wait 300
+shot small
+resize 1200 720
+click-text Decisions
+wait-for approved edit.
+shot decisions
+click-text ‹ Its work
+wait-for Asked
+click-text tip.py
+wait-for Work that changed this file of src.
+wait-for TIP-1 · src
+click-text The tip is missing
+wait-for Asked
+click-text TIP-1
+wait-for Work done for this task.
+wait-for TIP-1 · src
+key escape
+wait-for The tip is missing
+expect TIP-1 · src
+shot docs
+click-text Find
+wait-for Find ›
+type percent
+expect Nothing has those words
+key backspace
+key backspace
+key backspace
+key backspace
+key backspace
+key backspace
+key backspace
+type tips work
+expect How tips work
+shot find
+key enter
+wait-for A percentage.

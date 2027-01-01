@@ -110,6 +110,10 @@ impl Executor for Exec<'_> {
             .unwrap_or_default()
     }
 
+    fn document_format(&self) -> String {
+        knowledge::format(self.root)
+    }
+
     fn agent(
         &mut self,
         stage: &Stage,
@@ -350,6 +354,17 @@ fn check_delivery(
         .context("git sign-in")
 }
 
+// The documents only describe the run, so a problem with them does not stop it.
+fn document(exec: &Exec, team: &teams_domain::TeamName, pipeline: &Pipeline, state: &State) {
+    use teams_application::TeamStore;
+    let recorded = teams_infra::FsTeamStore::open(&exec.env.home)
+        .and_then(|store| store.load(team))
+        .and_then(|team| crate::library::record(exec.root, &team, Some(pipeline), state));
+    if let Err(error) = recorded {
+        println!("could not write the documents of the run: {error:#}");
+    }
+}
+
 pub(crate) fn drive(
     runs: &pipelines::RunStore,
     pipeline: &Pipeline,
@@ -363,14 +378,17 @@ pub(crate) fn drive(
     {
         state.status = Status::Failed;
         state.reason = Some(format!("{error:#}"));
+        document(exec, &team, pipeline, state);
         return runs.save(state);
     }
+    document(exec, &team, pipeline, state);
     pipelines::advance(runs, pipeline, state, exec)?;
     match answer_review(exec.env, &team, pipeline, state) {
         Ok(0) => {}
         Ok(n) => println!("replied to {n} review comment(s) on the pull request"),
         Err(error) => println!("could not reply on the pull request: {error:#}"),
     }
+    document(exec, &team, pipeline, state);
     runs.save(state)
 }
 

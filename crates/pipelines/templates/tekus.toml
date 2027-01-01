@@ -26,7 +26,11 @@ Write plan-{repo}.md for ticket {task} in {repo}. Do not edit any file: your rep
 
 Instruction: {instruction}
 
-The ticket spec is {team_root}/tasks/{task}/spec.md when it exists; follow it and the team rules. When you have the checks.run tool, use it to see whether the checks pass today. The plan names the files to change, the steps in order, the tests to write first (for something a person sees in a web app, a journey for the checks.run tool too), the migration or configuration needs, and the risks. End with a task list (tasks-{repo}) of small, verifiable steps."""
+The ticket spec is {team_root}/tasks/{task}/spec.md when it exists; follow it and the team rules. When you have the checks.run tool, use it to see whether the checks pass today. Look for earlier work with the docs.find tool, by file, ticket or words.
+
+The tests come first in the tasks; for something a person sees in a web app, plan a journey for the checks.run tool too. Say the migration or configuration needs in the plan. In the spec, summarise the ticket's own and never change what it asks.
+
+{document_format}"""
 gate = "G2: approve the plan"
 
 [[stages]]
@@ -43,6 +47,12 @@ Show that it works with the checks.run tool, not with shell commands, which may 
 
 Plan:
 {plan.output}
+
+After what you did, write these two documents in the language of the instruction, each under its first-level heading, as in the plan:
+# Tasks
+The tasks of the plan with [x] in the ones that are done, and why any other is not.
+# Decisions
+What you chose that the plan did not say, and why; leave it out when there is nothing.
 
 Argus runs the team's checks after you and adds their result to the pull request. End your reply with the pull request text between these two lines:
 <pull-request>

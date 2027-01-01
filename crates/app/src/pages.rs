@@ -97,6 +97,7 @@ pub(crate) struct Detail {
     pub gate: Option<String>,
     pub can_redo: bool,
     pub url: Option<String>,
+    pub documented: bool,
     pub tabs: Vec<Tab>,
     pub first_tab: String,
 }
@@ -166,8 +167,10 @@ pub(crate) enum Page {
     Work(Work),
     Pipelines(Pipelines),
     Agents(Agents),
-    Docs(Vec<DocGroup>),
-    Doc(String, Body),
+    Docs(Vec<knowledge::Work>, Vec<DocGroup>),
+    Doc(String, Body, Option<String>),
+    Route(PathBuf, Box<knowledge::Work>, Vec<knowledge::Work>),
+    Shared(Vec<knowledge::Work>),
 }
 
 fn card(state: &State, pipeline: Option<&Pipeline>) -> Card {
@@ -377,6 +380,7 @@ fn detail(root: &Path, id: &str) -> Result<Detail> {
         gate: waiting.and_then(|stage| stage.gate.clone()),
         can_redo: waiting.is_some_and(|s| s.back.is_some() || matches!(s.step, Step::Agent { .. })),
         url: crate::pipeline::delivered_pr(&state).map(|(url, _)| url.to_owned()),
+        documented: knowledge::is_recorded(root, id),
         tabs,
         first_tab,
     })
@@ -649,7 +653,7 @@ fn collect_docs(base: &Path, dir: &Path, depth: usize, files: &mut Vec<(String, 
         if files.len() >= MAX_DOCS || name.starts_with('.') || name == "node_modules" {
             continue;
         }
-        if path.is_symlink() {
+        if path.is_symlink() || path.join("work.json").is_file() {
             continue;
         }
         if path.is_dir() {
@@ -705,7 +709,32 @@ fn doc(root: &Path, path: &Path) -> Result<Page> {
     } else {
         plain(&text)
     };
-    Ok(Page::Doc(shown.to_string_lossy().replace('\\', "/"), body))
+    let folder = path.parent().filter(|dir| dir.join("work.json").is_file());
+    let work = folder.and_then(|dir| Some(dir.file_name()?.to_string_lossy().into_owned()));
+    Ok(Page::Doc(
+        shown.to_string_lossy().replace('\\', "/"),
+        body,
+        work,
+    ))
+}
+
+fn route(root: &Path, id: &str) -> Result<Page> {
+    let works = knowledge::works(root);
+    let work = works.iter().find(|work| work.id == id);
+    let work = work.with_context(|| format!("{id} has no documents yet"))?;
+    let related = knowledge::related(&works, work).into_iter().cloned();
+    let related = related.collect();
+    Ok(Page::Route(
+        root.to_owned(),
+        Box::new(work.clone()),
+        related,
+    ))
+}
+
+fn shared(root: &Path, wanted: impl Fn(&knowledge::Work) -> bool) -> Page {
+    let mut works = knowledge::works(root);
+    works.retain(wanted);
+    Page::Shared(works)
 }
 
 pub(crate) struct Source {
@@ -744,7 +773,14 @@ pub(crate) fn load(source: &Source, screen: Screen, known: Option<(Card, usize)>
         Screen::Work => Some(team().map(|team| Page::Work(work(root, &team)))),
         Screen::Pipelines => Some(Ok(Page::Pipelines(pipeline_rows(source)))),
         Screen::Agents => Some(Ok(Page::Agents(agents(root, &source.agent)))),
-        Screen::Docs => Some(team().map(|team| Page::Docs(docs(root, &team)))),
+        Screen::Docs => {
+            Some(team().map(|team| Page::Docs(knowledge::works(root), docs(root, &team))))
+        }
+        Screen::Route(id) => Some(route(root, id)),
+        Screen::Task(task) => Some(Ok(shared(root, |w| w.task.as_ref() == Some(task)))),
+        Screen::File(repo, file) => Some(Ok(shared(root, |w| {
+            w.repo.as_deref().unwrap_or_default() == repo && w.files.contains(file)
+        }))),
         Screen::Doc(path) => Some(doc(root, path)),
         Screen::Home | Screen::Form | Screen::Terminal => None,
     };
@@ -868,7 +904,7 @@ mod tests {
             .collect();
         assert_eq!(names, [vec!["ARGUS.md", "rules/git.md"], vec!["README.md"]]);
         assert!(
-            matches!(doc(&root, &root.join("rules/git.md")), Ok(Page::Doc(n, _)) if n == "rules/git.md")
+            matches!(doc(&root, &root.join("rules/git.md")), Ok(Page::Doc(n, _, None)) if n == "rules/git.md")
         );
         std::fs::remove_dir_all(&root).unwrap();
     }

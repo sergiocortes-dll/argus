@@ -8,6 +8,7 @@ use crate::form;
 use crate::layout::Area;
 use crate::pages::{self, Body, Card, Detail, LineKind, Mark};
 use crate::panel::Pick;
+use crate::route;
 use crate::sections;
 use crate::shortcuts::Action;
 use crate::view::{self, Metrics};
@@ -99,7 +100,7 @@ fn section(factory: &Factory) -> &Screen {
     };
     match screen {
         Screen::Run(_) | Screen::Form => &Screen::Home,
-        Screen::Doc(_) => &Screen::Docs,
+        Screen::Doc(_) | Screen::Route(_) | Screen::File(..) | Screen::Task(_) => &Screen::Docs,
         screen => screen,
     }
 }
@@ -564,6 +565,7 @@ fn run_header(
 ) -> (f32, Option<Area>) {
     let u = c.unit;
     let small = c.ink(MUTED, 0.93, false);
+    let top = y;
     y = back_link(c, (x, y), "Home", Screen::Home);
     y = notice(c, factory, x, y, width);
     let mut form = factory.form.take();
@@ -610,6 +612,23 @@ fn run_header(
         };
         c.rect(line, BORDER, 0.0);
         y += 14.0 * u;
+    }
+    if factory.detail().is_some_and(|detail| detail.documented)
+        && let Screen::Run(id) = &factory.screen
+    {
+        let text = "See its documents";
+        let ink = c.ink(ACCENT, 0.93, false);
+        let w = c.text_width(text, ink) + 16.0 * u;
+        let area = Area {
+            x: x + width - w,
+            y: top - 4.0 * u,
+            w,
+            h: c.line_height(ink) + 8.0 * u,
+        };
+        if c.hit(area, Hit::Show(Screen::Route(id.clone()))) {
+            c.rect(area, RAISED, 7.0);
+        }
+        c.line(area.x + 8.0 * u, top, w, text, ink);
     }
     factory.form = form;
     (y, caret)
@@ -685,7 +704,7 @@ fn tab_body(factory: &Factory) -> Option<&Body> {
             let tab = detail.tabs.iter().find(|tab| tab.name == factory.tab)?;
             Some(&tab.body)
         }
-        Some(pages::Page::Doc(_, body)) => Some(body),
+        Some(pages::Page::Doc(_, body, _)) => Some(body),
         _ => None,
     }
 }
@@ -724,7 +743,11 @@ fn page(
         Screen::Work => drawn.bottom = sections::work(c, factory, at),
         Screen::Pipelines => drawn.bottom = sections::pipelines(c, factory, at, now),
         Screen::Agents => drawn.bottom = sections::agents(c, factory, at, now),
-        Screen::Docs => drawn.bottom = sections::docs(c, factory, at),
+        Screen::Docs => drawn.bottom = sections::docs(c, factory, at, now),
+        Screen::Route(_) => drawn.bottom = route::route(c, factory, at, now),
+        Screen::File(..) | Screen::Task(_) => {
+            drawn.bottom = route::shared(c, factory, at, now);
+        }
         Screen::Run(_) | Screen::Doc(_) => {
             let sticky = factory.header <= area.h * STICKY;
             let y = if sticky { start } else { top };
@@ -903,6 +926,7 @@ impl App {
             Hit::NewWork(pipeline, workdir) => self.new_work(pipeline, workdir),
             Hit::NewTask => self.new_task(),
             Hit::AddPipeline => self.add_pipeline(),
+            Hit::Find => self.find_document(),
             Hit::Field(index) => {
                 let at = self.pointer_xy();
                 self.press_field(index, at);
@@ -979,7 +1003,7 @@ impl App {
             return;
         }
         let line = self.settings.font.size * self.scale * 3.0;
-        let inside = matches!(self.factory.screen, Screen::Run(_) | Screen::Doc(_));
+        let inside = *section(&self.factory) != self.factory.screen;
         let plain = !self.mods.ctrl && !self.mods.alt && !self.logo;
         match key {
             Key::Named(NamedKey::Escape) if self.factory.focus.is_some() => {

@@ -77,7 +77,8 @@ const choose = (want, value) => {
 const content = (e) => flat(e.matches('input,textarea,select') ? (e.matches('select') ? e.selectedOptions[0]?.text : e.value) : e.innerText);
 const read = (want) => {
   const e = find(want, want.startsWith('css:') ? '' : FIELDS) || find(want);
-  return e ? content(e) : null;
+  if (e) return content(e);
+  return want.startsWith('css:') && document.querySelector(want.slice(4)) ? '' : null;
 };
 const shown = () => {
   const fields = [...document.querySelectorAll('input:not([type=hidden]):not([type=password]),textarea,select')].filter(visible).map(content);

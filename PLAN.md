@@ -256,7 +256,13 @@ Goal: the developer plans and sends one instruction; agents do the rest inside t
 - F16-4 ✅ Agents have the `checks.run` tool; the pipeline runs it again on its own and sends failures back with the report.
 - F16-5 ✅ The page of a run shows the report and the pictures side by side. What was not checked is said, never counted as passed.
 
-Next parts, in order: a graph of documents, a lead with its team and two reviewers, watching pull requests, training. Each starts when the one before is delivered.
+### Phase 17 — Factory v2, part 3: documents in a graph
+- F17-1 ✅ Each run leaves spec, plan, tasks, decisions and result in `<team>/docs/<task>/<run>/`, written by a script; the format of Spec Kit comes inside Argus.
+- F17-2 ✅ `work.json` joins instruction, documents, stages, commits, pull request and files.
+- F17-3 ✅ The Docs page and the route of each work; from a file or a task to all its work.
+- F17-4 ✅ `docs.find` and `docs.read` for agents, `argus docs find | read | build` for people.
+
+Next parts, in order: a lead with its team and two reviewers, watching pull requests, training. Each starts when the one before is delivered.
 
 ### Later
 MCP client (`rmcp`), AI autocomplete, shareable themes, GitLab / Azure DevOps adapters.

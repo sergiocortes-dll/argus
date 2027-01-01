@@ -103,6 +103,22 @@ const SPECS: &[Spec] = &[
         args: &["check", "run", "{workdir}", "--evidence?{evidence}"],
     },
     Spec {
+        name: "docs.find",
+        description: "Find earlier work and documents of the team by words, file, task or pull request number. Gives the route of each one: what was asked, its documents, commits, pull request and files. Use it before reading the repository.",
+        inputs: &[(
+            "query",
+            "Words, a file path, a task id or a pull request number",
+            true,
+        )],
+        args: &["docs", "find", "{query}"],
+    },
+    Spec {
+        name: "docs.read",
+        description: "Read one document that docs.find gave.",
+        inputs: &[("path", "Its path, as docs.find gives it", true)],
+        args: &["docs", "read", "{path}"],
+    },
+    Spec {
         name: "deliver",
         description: "Commit a task worktree's changes, push its branch and open a pull request to its base branch. Never forces; refuses the base branch and folders that are not task worktrees.",
         inputs: &[
@@ -145,7 +161,7 @@ pub(crate) fn builtins(home: &Path, team: &str) -> Vec<Action> {
                 },
                 timeout: Duration::from_secs(if spec.name == CHECK { 7200 } else { 600 }),
                 read_only: spec.name.ends_with(".list")
-                    || matches!(spec.name, "git.status" | CHECK),
+                    || matches!(spec.name, "git.status" | "docs.find" | "docs.read" | CHECK),
                 inputs: spec
                     .inputs
                     .iter()

@@ -106,6 +106,13 @@ fn list_item(line: &str) -> Option<(String, &str)> {
     (digits > 0).then(|| (format!("{}.", &line[..digits]), rest))
 }
 
+fn checkbox(item: &str) -> Option<(String, &str)> {
+    let open = item.strip_prefix("[ ] ").map(|rest| ("○", rest));
+    let marked = || item.strip_prefix("[x] ").or(item.strip_prefix("[X] "));
+    let (marker, rest) = open.or_else(|| marked().map(|rest| ("✓", rest)))?;
+    Some((marker.into(), rest))
+}
+
 pub(crate) fn parse(text: &str) -> Vec<Block> {
     let mut blocks: Vec<Block> = Vec::new();
     let mut fence = false;
@@ -160,7 +167,18 @@ pub(crate) fn parse(text: &str) -> Vec<Block> {
             joins = false;
             continue;
         }
+        if let Some(quote) = body.strip_prefix('>') {
+            blocks.push(Block {
+                spans: inline(quote.trim_start(), MUTED, false),
+                scale: 1.0,
+                indent: 1.0,
+                gap: 0.25,
+            });
+            joins = false;
+            continue;
+        }
         if let Some((marker, rest)) = list_item(body) {
+            let (marker, rest) = checkbox(rest).unwrap_or((marker, rest));
             let mut spans = vec![span(&format!("{marker}  "), MUTED, false, false)];
             spans.extend(inline(rest, TEXT, false));
             blocks.push(Block {
@@ -221,6 +239,14 @@ mod tests {
         assert!(blocks[1].spans[3].mono);
         assert!(blocks[3].indent > blocks[2].indent);
         assert!(blocks[5].spans[0].mono);
+    }
+
+    #[test]
+    fn quotes_and_tasks_have_their_own_look() {
+        let blocks = parse("> asked\n> twice\n- [ ] T001 test\n- [x] T002 fix");
+        let texts: Vec<String> = blocks.iter().map(text).collect();
+        assert_eq!(texts, ["asked", "twice", "○  T001 test", "✓  T002 fix"]);
+        assert_eq!(blocks[0].spans[0].color, MUTED);
     }
 
     #[test]

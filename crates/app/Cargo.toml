@@ -39,6 +39,7 @@ actions.workspace = true
 engines.workspace = true
 pipelines.workspace = true
 checks.workspace = true
+knowledge.workspace = true
 base64.workspace = true
 
 [target.'cfg(windows)'.dependencies]

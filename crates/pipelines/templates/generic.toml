@@ -17,14 +17,18 @@ Instruction: {instruction}
 
 When you have the checks.run tool, use it to see whether the checks pass today.
 
-Read the code you need, then write the plan: goal, files to change, steps, tests to add or update, how you will show that it works (for something a person sees in a web app, a journey for the checks.run tool besides the tests), and risks or open questions."""
+Look for earlier work first: give the docs.find tool the names of the files or words of the instruction. It says what was asked, decided and changed before, and where.
+
+Then read the code you need and decide the solution. For something a person sees in a web app, plan a journey for the checks.run tool besides the tests.
+
+{document_format}"""
 gate = "Approve the plan"
 
 [[stages]]
 name = "implement"
 cwd = "{workdir}"
 prompt = """
-Implement this approved plan in the working folder. Add or update the tests it names, Do not commit or push.
+Implement this approved plan in the working folder. Add or update the tests it names. Do not commit or push.
 
 Show that it works with the checks.run tool, not with shell commands, which may need an approval nobody can give. It runs what the team declared for this repository.
 - For an error, reproduce it first: write the test or the journey that fails because of it, run it and see it fail for that reason. Then fix the cause.
@@ -35,6 +39,12 @@ Instruction: {instruction}
 
 Plan:
 {plan.output}
+
+After what you did, write these two documents in the language of the instruction, each under its first-level heading, as in the plan:
+# Tasks
+The tasks of the plan with [x] in the ones that are done, and why any other is not.
+# Decisions
+What you chose that the plan did not say, and why; leave it out when there is nothing.
 
 Argus runs the team's checks after you and adds their result to the pull request. End your reply with the pull request text between these two lines:
 <pull-request>

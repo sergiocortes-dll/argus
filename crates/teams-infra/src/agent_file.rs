@@ -41,6 +41,11 @@ pub fn load_agent_rules(root: &Path) -> Result<AgentRules> {
     if declares_checks(root) || rules.allow_actions.iter().any(|a| a == "verify") {
         rules.allow_actions.push("checks.run".into());
     }
+    if root.join("docs").is_dir() {
+        rules
+            .allow_actions
+            .extend(["docs.find".into(), "docs.read".into()]);
+    }
     Ok(rules)
 }
 
@@ -126,6 +131,11 @@ mod tests {
         assert_eq!(
             load_agent_rules(&dir).unwrap().allow_actions,
             ["checks.run"]
+        );
+        fs::create_dir_all(dir.join("docs")).unwrap();
+        assert_eq!(
+            load_agent_rules(&dir).unwrap().allow_actions,
+            ["checks.run", "docs.find", "docs.read"]
         );
         fs::write(dir.join("team.toml"), "[agent]\nreadonly = true\n").unwrap();
         assert!(load_agent_rules(&dir).is_err());

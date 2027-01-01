@@ -6,6 +6,7 @@ use teams_domain::GitProvider;
 use terminal_infra::{Key, NamedKey};
 
 use crate::App;
+use crate::factory::Screen;
 use crate::shortcuts::Action;
 use crate::view::{ACTIVE_BG, ACTIVE_FG, TAB_BG, TAB_FG, cell};
 
@@ -49,6 +50,7 @@ pub(crate) enum Pick {
     PipelineReview(String),
     PipelineRetry(String),
     Work,
+    Page(Screen),
     NewTask,
     WorktreeFor(String),
     CreateWorktree(String, String),
@@ -114,10 +116,14 @@ impl Panel {
             )];
         }
         let filter = self.filter.trim().to_lowercase();
+        let words = knowledge::fold(&filter);
         let mut visible: Vec<(String, Pick)> = self
             .entries
             .iter()
-            .filter(|e| e.search.to_lowercase().contains(&filter))
+            .filter(|e| {
+                let search = knowledge::fold(&e.search);
+                words.split_whitespace().all(|word| search.contains(word))
+            })
             .map(|e| (e.label.clone(), e.pick.clone()))
             .collect();
         let exact = self

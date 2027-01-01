@@ -54,6 +54,35 @@ impl GitCli {
         Ok(log.lines().map(str::to_owned).collect())
     }
 
+    // Newest first: when, id and title.
+    pub fn commits_since(&self, dir: &Path, seconds: u64) -> Result<Vec<(u64, String, String)>> {
+        let since = format!("--since=@{seconds}");
+        let args = ["log", "--no-merges", "--format=%ct %H %s", since.as_str()];
+        let log = self.run(Some(dir), args)?;
+        let commit = |line: &str| {
+            let mut parts = line.splitn(3, ' ');
+            let at = parts.next()?.parse().ok()?;
+            Some((at, parts.next()?.to_string(), parts.next()?.to_string()))
+        };
+        Ok(log.lines().filter_map(commit).collect())
+    }
+
+    pub fn commit_files(&self, dir: &Path, commit: &str) -> Result<Vec<String>> {
+        self.names(dir, &["show", "--format=", "--name-only", "-z", commit])
+    }
+
+    pub fn changed_files(&self, dir: &Path) -> Result<Vec<String>> {
+        let mut names = self.names(dir, &["diff", "HEAD", "--name-only", "-z"])?;
+        names.extend(self.names(dir, &["ls-files", "--others", "--exclude-standard", "-z"])?);
+        Ok(names)
+    }
+
+    fn names(&self, dir: &Path, args: &[&str]) -> Result<Vec<String>> {
+        let out = self.run(Some(dir), args)?;
+        let names = out.split('\0').map(|name| name.trim_matches('\n'));
+        Ok(names.filter(|n| !n.is_empty()).map(str::to_owned).collect())
+    }
+
     fn run<I, S>(&self, dir: Option<&Path>, args: I) -> Result<String>
     where
         I: IntoIterator<Item = S>,

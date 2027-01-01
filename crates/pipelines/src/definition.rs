@@ -130,6 +130,7 @@ pub fn parse(name: &str, text: &str) -> Result<Pipeline> {
         "issue_title",
         "issue_url",
         crate::run::RECENT_COMMITS,
+        crate::run::DOCUMENT_FORMAT,
     ]
     .into_iter()
     .map(str::to_string)

@@ -9,16 +9,18 @@ use crate::panel::Pick;
 use crate::screens::{Page, ago, back_link, heading, notice, run_card};
 use crate::shortcuts::Action;
 
-type At = (f32, f32, f32);
+const MOST_WORK: usize = 30;
 
-struct Row<'a> {
-    title: &'a str,
-    detail: &'a str,
-    right: (&'a str, [u8; 3]),
-    hit: Option<Hit>,
+pub(crate) type At = (f32, f32, f32);
+
+pub(crate) struct Row<'a> {
+    pub title: &'a str,
+    pub detail: &'a str,
+    pub right: (&'a str, [u8; 3]),
+    pub hit: Option<Hit>,
 }
 
-fn row(c: &mut Page<'_>, (x, y, w): At, row: Row<'_>) -> f32 {
+pub(crate) fn row(c: &mut Page<'_>, (x, y, w): At, row: Row<'_>) -> f32 {
     let u = c.unit;
     let title = c.ink(TEXT, 1.0, true);
     let small = c.ink(MUTED, 0.93, false);
@@ -55,13 +57,13 @@ fn row(c: &mut Page<'_>, (x, y, w): At, row: Row<'_>) -> f32 {
     y + h + 8.0 * u
 }
 
-fn group(c: &mut Page<'_>, (x, y, w): At, name: &str) -> f32 {
+pub(crate) fn group(c: &mut Page<'_>, (x, y, w): At, name: &str) -> f32 {
     let ink = c.ink(TEXT, 1.08, true);
     c.line(x, y, w, name, ink);
     y + c.line_height(ink) + 8.0 * c.unit
 }
 
-fn hint(c: &mut Page<'_>, (x, y, w): At, text: &str) -> f32 {
+pub(crate) fn hint(c: &mut Page<'_>, (x, y, w): At, text: &str) -> f32 {
     let spans = vec![Span {
         text: text.into(),
         color: MUTED,
@@ -71,7 +73,7 @@ fn hint(c: &mut Page<'_>, (x, y, w): At, text: &str) -> f32 {
     y + c.paragraph(x, y, w, c.body, spans) + 12.0 * c.unit
 }
 
-fn loading(c: &mut Page<'_>, factory: &Factory, at: At) -> f32 {
+pub(crate) fn loading(c: &mut Page<'_>, factory: &Factory, at: At) -> f32 {
     if factory.notice.is_some() {
         return at.1;
     }
@@ -306,14 +308,29 @@ pub(crate) fn agents(c: &mut Page<'_>, factory: &Factory, (x, y, w): At, now: u6
     y
 }
 
-pub(crate) fn docs(c: &mut Page<'_>, factory: &Factory, (x, y, w): At) -> f32 {
+pub(crate) fn docs(c: &mut Page<'_>, factory: &Factory, (x, y, w): At, now: u64) -> f32 {
     let u = c.unit;
-    let summary = "Rules, pipelines and guides of the team and its repositories.";
-    let y = heading(c, (x, y, w), "Docs", summary, None);
+    let summary = "What was asked, decided and delivered, and the guides of the team.";
+    let y = heading(c, (x, y, w), "Docs", summary, Some(("Find", Hit::Find)));
     let mut y = notice(c, factory, x, y, w);
-    let Some(Data::Docs(groups)) = &factory.page else {
+    let Some(Data::Docs(works, groups)) = &factory.page else {
         return loading(c, factory, (x, y, w));
     };
+    y = group(c, (x, y, w), "Work");
+    if works.is_empty() {
+        y = hint(
+            c,
+            (x, y, w),
+            "Each piece of work leaves its spec, plan, tasks, decisions and result here.",
+        );
+    }
+    let shown = &works[..works.len().min(MOST_WORK)];
+    y = crate::route::work_rows(c, shown, (x, y, w), now);
+    if works.len() > MOST_WORK {
+        let text = format!("{} more: use Find.", works.len() - MOST_WORK);
+        y = hint(c, (x, y, w), &text);
+    }
+    y += 10.0 * u;
     for docs in groups {
         y = group(c, (x, y, w), &docs.name);
         for (name, path) in &docs.files {
@@ -338,9 +355,13 @@ pub(crate) fn docs(c: &mut Page<'_>, factory: &Factory, (x, y, w): At) -> f32 {
 }
 
 pub(crate) fn doc_header(c: &mut Page<'_>, factory: &Factory, (x, y, w): At) -> f32 {
-    let y = back_link(c, (x, y), "Docs", Screen::Docs);
+    let (back, screen) = match &factory.page {
+        Some(Data::Doc(_, _, Some(work))) => ("Its work", Screen::Route(work.clone())),
+        _ => ("Docs", Screen::Docs),
+    };
+    let y = back_link(c, (x, y), back, screen);
     let y = notice(c, factory, x, y, w);
-    let Some(Data::Doc(name, _)) = &factory.page else {
+    let Some(Data::Doc(name, ..)) = &factory.page else {
         return y;
     };
     let ink = c.ink(MUTED, 1.0, true);
