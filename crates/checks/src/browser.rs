@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 use tungstenite::{Message, WebSocket};
 
 const CALL: Duration = Duration::from_secs(30);
+// The first page of a browser that just started can take long on a busy computer.
+const FIRST_PAGE: Duration = Duration::from_secs(120);
 const POLL: Duration = Duration::from_millis(50);
 const HELPERS: &str = include_str!("page.js");
 
@@ -91,7 +93,7 @@ impl Browser {
             if let (Some(port), Some(path)) = (lines.next(), lines.next()) {
                 break (port.trim().parse::<u16>()?, path.trim().to_string());
             }
-            if process.ended() || started.elapsed() > CALL {
+            if process.ended() || started.elapsed() > FIRST_PAGE {
                 let log = std::fs::read_to_string(&log).unwrap_or_default();
                 let tail: Vec<&str> = log.lines().rev().take(5).collect();
                 bail!("the browser did not start: {}", tail.join(" / "));
@@ -100,7 +102,7 @@ impl Browser {
         };
         let stream = TcpStream::connect(("127.0.0.1", port))?;
         stream.set_nodelay(true)?;
-        stream.set_read_timeout(Some(CALL))?;
+        stream.set_read_timeout(Some(FIRST_PAGE))?;
         let url = format!("ws://127.0.0.1:{port}{path}");
         let (socket, _) = tungstenite::client(url, stream)
             .map_err(|error| anyhow!("cannot talk to the browser: {error}"))?;
@@ -123,7 +125,7 @@ impl Browser {
         self.socket.send(Message::text(message.to_string()))?;
         let started = Instant::now();
         loop {
-            if started.elapsed() > CALL {
+            if started.elapsed() > FIRST_PAGE {
                 bail!("{method}: the browser did not answer");
             }
             let message = match self.socket.read() {
@@ -187,6 +189,7 @@ impl Browser {
             page.call(&format!("{domain}.enable"), json!({}))?;
         }
         page.size(web.width, web.height)?;
+        page.browser.socket.get_ref().set_read_timeout(Some(CALL))?;
         Ok(page)
     }
 }

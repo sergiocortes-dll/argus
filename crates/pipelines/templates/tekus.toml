@@ -142,5 +142,5 @@ back = "implement"
 [[stages]]
 name = "deliver"
 action = "deliver"
-inputs = { dir = "{worktree}", title = "{task}: {implement.title}", body = "{implement.pr}\n\nChecks: {checks?}\n\n{issue_url?}", pr_title = "{implement.branch_title?}", pr_body = "{implement.branch_pr?}\n\nChecks: {checks?}\n\n{issue_url?}" }
+inputs = { dir = "{worktree}", title = "{task}: {implement.title}", body = "{implement.pr}\n\nChecks: {checks?}\n\n{issue_url?}", pr_title = "{implement.branch_title?}", pr_body = "{implement.branch_pr?}\n\nChecks of the last change: {checks?}\n\n{issue_url?}" }
 optional = true
