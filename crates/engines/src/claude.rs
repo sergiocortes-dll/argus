@@ -20,6 +20,9 @@ pub(crate) fn args(cmd: &mut Command, engine: &CliEngine, request: &Request) {
     }
     if let Some(session) = request.resume {
         cmd.args(["--resume", session]);
+        if request.fork {
+            cmd.arg("--fork-session");
+        }
     }
     let policy = request.policy;
     let mode = if policy.read_only {

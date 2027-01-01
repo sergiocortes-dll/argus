@@ -27,10 +27,12 @@ pub struct Policy {
 impl Policy {
     pub fn decide(&self, class: Class, subject: &str) -> Decision {
         let normalized = squeeze(subject);
+        let slashes = |text: &str| squeeze(text).replace('\\', "/");
+        let plain = slashes(subject);
         if let Some(rule) = self
             .deny
             .iter()
-            .find(|rule| !rule.trim().is_empty() && normalized.contains(&squeeze(rule)))
+            .find(|rule| !rule.trim().is_empty() && plain.contains(&slashes(rule)))
         {
             return Decision::Deny(format!("denied by the team rule \"{rule}\""));
         }

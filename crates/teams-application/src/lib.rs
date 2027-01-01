@@ -11,8 +11,8 @@ use anyhow::Result;
 use teams_domain::{Branch, Team, TeamName};
 
 pub use delivery::{
-    Comment, Deliver, Delivered, Issue, PullRequest, REPLY_MARK, ReviewComment, deliver,
-    fetch_issue, fetch_review, pull_request_number, reply_review,
+    Comment, Deliver, Delivered, Description, Issue, PullRequest, REPLY_MARK, ReviewComment,
+    deliver, fetch_issue, fetch_review, pull_request_number, reply_review,
 };
 pub use providers::{
     ConnectGit, Credential, Credentials, Grant, Hosts, Remote, RemoteRepo, Renewal, RepoHost,
@@ -46,5 +46,7 @@ pub trait Git {
     fn has_changes(&self, dir: &Path) -> Result<bool>;
     fn commit_all(&self, dir: &Path, title: &str, body: &str) -> Result<()>;
     fn commits_ahead(&self, dir: &Path, base: &Branch) -> Result<u32>;
+    // The messages of the commits ahead of the base, oldest first.
+    fn branch_commits(&self, dir: &Path, base: &Branch) -> Result<Vec<String>>;
     fn push(&self, dir: &Path, branch: &Branch) -> Result<()>;
 }

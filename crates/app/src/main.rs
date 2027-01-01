@@ -40,6 +40,7 @@ mod script;
 mod search;
 mod sections;
 mod shortcuts;
+mod split;
 mod teams;
 mod trace;
 mod view;

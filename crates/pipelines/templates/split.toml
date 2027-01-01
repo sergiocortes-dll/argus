@@ -1,0 +1,48 @@
+description = "For large work: a tasker asks you what is unclear, writes the spec and splits it among repositories; then each one starts its own run."
+
+[[inputs]]
+name = "task"
+description = "Id of the task, which must exist"
+required = true
+
+[[inputs]]
+name = "then"
+description = "Pipeline each repository runs"
+default = "generic"
+
+[[stages]]
+name = "spec"
+job = "tasker"
+session = "tasker"
+read_only = true
+prompt = """
+Clarify this request and split it among the repositories of the team. Do not edit any file.
+
+Request: {instruction}
+
+This work is the task {task}. These are all the repositories of the team, with the code as it is today:
+{repositories}
+Look for earlier work with the docs.find tool, then read the code you need in those folders. Everything under worktrees/ is unfinished work of other tasks: nobody can build on it yet, so say it when the request needs something that is only there.
+
+Write your reply as these two documents. Each one starts with its first-level heading exactly as below. Write in the language of the request.
+
+# Spec
+What is asked and why, in words that someone who does not read code understands. No solutions here.
+## User scenarios
+1. (P1) **Given** a starting point, **when** something happens, **then** this is seen. Most important first.
+## Requirements
+- FR-001: what must be true. One testable sentence each.
+## Success criteria
+- SC-001: something that can be measured or seen.
+## Open questions
+Number the questions only the person who asked can answer, each with the answer you would choose, or "None".
+
+# Work
+One item for each repository that changes, and only those, in exactly this form:
+- <repository name>: what it must do, the requirements it covers and what it offers to the others or needs from them, with exact names and shapes. It may go on in the following lines, indented."""
+gate = "Answer its questions by sending it back, or approve the spec to start the work in each repository"
+
+[[stages]]
+name = "start"
+action = "work.split"
+inputs = { run = "{run_id}", task = "{task}", then = "{then}" }

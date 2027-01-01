@@ -1,0 +1,66 @@
+# The lead proposes an employee, one implementer plans and builds, two reviewers look; a tasker splits large work.
+wait-for PS C:\
+cli team new acme
+type cd '{home}'; New-Item -ItemType Directory src | Out-Null; git -C src init -q -b main; Set-Content src/tip.py 'x = 1'; git -C src add -A; git -C src -c user.name=t -c user.email=t@example.com commit -q -m first
+key enter
+wait-blocks 1
+cli repo add target/ui/team/home/src --name src
+cli task new TIP-1 Add the tip --type fix
+cli worktree new TIP-1 src
+cli pipeline init split
+type $env:ARGUS_HOME = '{home}'; $env:ARGUS_SCRIPTED_LLM = '{cwd}/tests/ui/team.json'; function argus { '' | & '{bin}argus-console.exe' @args }; function run { (Get-ChildItem '{home}/teams/acme/pipelines/runs/*.json' | Sort-Object Name)[$args[0]].BaseName }; $g = '{home}/teams/acme/pipelines/generic.toml'; $t = (Get-Content $g -Raw) -replace '(?s)\[\[stages\]\]\s+name = "deliver".*'; Set-Content $g $t; cls
+key enter
+wait-blocks 2
+type argus pipeline start generic workdir=TIP-1 '--' The tip is missing | Select-Object -Last 3
+key enter
+wait-for waiting: Approve the new employee ana
+key ctrl+shift+h
+wait-for The tip is missing
+click-text The tip is missing
+wait-for Keep it short.
+expect Permissions: the ones of the team
+shot hire
+click-text lead
+wait-for ana knows this language best.
+expect implementer: ana
+expect-not [new.ana]
+key 6
+key ctrl+shift+h
+click-text Agents
+wait-for quality-reviewer
+expect-not ana · implementer
+click-text Terminal
+type argus pipeline approve (run 0) | Select-Object -Last 3
+key enter
+wait-for waiting: Approve the plan
+type argus pipeline approve (run 0) | Select-Object -Last 3
+key enter
+wait-for waiting: Approve the result before
+click-text Agents
+wait-for ana · implementer
+expect 2 stages done
+shot agents
+click-text ana · implementer
+wait-for Small scripts
+click-text Home
+click-text The tip is missing
+wait-for review-task
+expect review-quality
+shot reviewed
+click-text Terminal
+type cls; Remove-Item '{home}/teams/acme/agents/ana.toml'; argus pipeline start split task=TIP-1 '--' Tips in every bill | Select-Object -Last 3
+key enter
+wait-for waiting: Answer its questions
+type argus pipeline approve (run 1) | Select-String 'started'
+key enter
+wait-for its plan waits for you
+type Get-Content '{home}/teams/acme/pipelines/runs/*/src.md' | Select-String 'every bill'
+key enter
+wait-for Tips in every bill
+click-text Home
+wait-for src: add the tip to the total
+click-text Tips in every bill
+wait-for start
+click-text See its documents
+wait-for TIP-1
+shot split

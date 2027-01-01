@@ -147,8 +147,20 @@ pub(crate) struct ProfileRow {
     pub stages: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EmployeeRow {
+    pub name: String,
+    pub job: String,
+    pub about: String,
+    pub profile: String,
+    pub done: usize,
+    pub file: Option<PathBuf>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Agents {
+    pub employees: Vec<EmployeeRow>,
+    pub errors: Vec<String>,
     pub profiles: Vec<ProfileRow>,
     pub runs: Vec<(String, runs::Summary)>,
     pub total: usize,
@@ -176,8 +188,7 @@ pub(crate) enum Page {
 fn card(state: &State, pipeline: Option<&Pipeline>) -> Card {
     let detail = match state.status {
         Status::Waiting => pipeline
-            .and_then(|p| state.waiting_on(p))
-            .and_then(|s| s.gate.clone())
+            .and_then(|p| state.gate(p))
             .unwrap_or_else(|| "Waiting for your approval".into()),
         Status::Running => pipeline
             .and_then(|p| p.stages.get(state.next))
@@ -288,6 +299,33 @@ fn report_text(output: &str) -> &str {
         .unwrap_or(text)
 }
 
+const HIRE_TAB: &str = "new employee";
+
+// The choice of the lead as a list; a proposed employee has its own tab.
+fn chosen(output: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    let mut hire = false;
+    for line in output.lines() {
+        match line.trim() {
+            "<team>" => inside = true,
+            "</team>" => inside = false,
+            text if inside => {
+                hire |= text.starts_with('[');
+                if let Some((job, name)) = text.split_once('=').filter(|_| !hire) {
+                    let name = name.trim().trim_matches(['"', '\'']);
+                    out.push_str(&format!("- {}: **{name}**\n", job.trim()));
+                }
+            }
+            _ => {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+    }
+    out
+}
+
 fn tabs(state: &State, pipeline: &Pipeline, changes: &str) -> Vec<Tab> {
     let mut tabs = Vec::new();
     if title(&state.instruction) != state.instruction.trim() {
@@ -302,7 +340,7 @@ fn tabs(state: &State, pipeline: &Pipeline, changes: &str) -> Vec<Tab> {
         let Some(output) = var("output").filter(|o| !o.trim().is_empty()) else {
             continue;
         };
-        let agent = matches!(stage.step, Step::Agent { .. });
+        let agent = matches!(stage.step, Step::Agent(_));
         let check =
             matches!(&stage.step, Step::Action { action, .. } if action == crate::builtins::CHECK);
         let records = state.history.iter().rev();
@@ -312,7 +350,9 @@ fn tabs(state: &State, pipeline: &Pipeline, changes: &str) -> Vec<Tab> {
         tabs.push(Tab {
             name: stage.name.clone(),
             run: run.clone(),
-            body: if agent {
+            body: if stage.agent().is_some_and(|step| step.chooses) {
+                Body::Prose(markdown::parse(&chosen(output)))
+            } else if agent {
                 Body::Prose(markdown::parse(output))
             } else if check {
                 Body::Prose(markdown::parse(report_text(output)))
@@ -330,6 +370,26 @@ fn tabs(state: &State, pipeline: &Pipeline, changes: &str) -> Vec<Tab> {
                 body: Body::Prose(markdown::parse(&format!("# {title}\n\n{text}"))),
             });
         }
+    }
+    let hires = crate::pipeline::hires(state);
+    if !hires.is_empty() {
+        let sheets: Vec<String> = hires
+            .iter()
+            .map(|(name, sheet)| {
+                let profile = sheet.profile.as_deref().unwrap_or("the default");
+                format!(
+                    "# {name}\n\n{}\n\n- Job: {}\n- Profile: {profile}\n- Permissions: the ones of the team\n\n## Instructions\n\n{}",
+                    sheet.description,
+                    sheet.job,
+                    sheet.instructions.trim()
+                )
+            })
+            .collect();
+        tabs.push(Tab {
+            name: HIRE_TAB.into(),
+            run: None,
+            body: Body::Prose(markdown::parse(&sheets.join("\n\n"))),
+        });
     }
     if !changes.trim().is_empty() {
         tabs.push(Tab {
@@ -367,8 +427,10 @@ fn detail(root: &Path, id: &str) -> Result<Detail> {
         });
     }
     let waiting = state.waiting_on(&pipeline);
-    let first_tab = waiting
-        .map(|stage| stage.name.clone())
+    let hire = tabs.iter().find(|tab| tab.name == HIRE_TAB);
+    let hire = hire.map(|tab| tab.name.clone());
+    let first_tab = hire
+        .or_else(|| waiting.map(|stage| stage.name.clone()))
         .or_else(|| state.history.last().map(|record| record.stage.clone()))
         .filter(|name| tabs.iter().any(|tab| &tab.name == name))
         .or_else(|| tabs.last().map(|tab| tab.name.clone()))
@@ -377,8 +439,8 @@ fn detail(root: &Path, id: &str) -> Result<Detail> {
         card: card(&state, Some(&pipeline)),
         history: state.history.len(),
         stages: marks(&state, &pipeline),
-        gate: waiting.and_then(|stage| stage.gate.clone()),
-        can_redo: waiting.is_some_and(|s| s.back.is_some() || matches!(s.step, Step::Agent { .. })),
+        gate: state.gate(&pipeline),
+        can_redo: waiting.is_some_and(|s| s.back.is_some() || matches!(s.step, Step::Agent(_))),
         url: crate::pipeline::delivered_pr(&state).map(|(url, _)| url.to_owned()),
         documented: knowledge::is_recorded(root, id),
         tabs,
@@ -584,8 +646,10 @@ fn agents(root: &Path, settings: &AgentSettings) -> Agents {
     let mut stages: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for pipeline in pipelines::discover(root).0 {
         for stage in pipeline.stages {
-            if let Step::Agent { profile, .. } = stage.step {
-                let profile = profile.unwrap_or_else(|| settings.profile.name.clone());
+            if let Step::Agent(step) = stage.step {
+                let profile = step
+                    .profile
+                    .unwrap_or_else(|| settings.profile.name.clone());
                 let names = stages.entry(profile).or_default();
                 names.push(format!("{} / {}", pipeline.name, stage.name));
             }
@@ -611,8 +675,12 @@ fn agents(root: &Path, settings: &AgentSettings) -> Agents {
         })
         .collect();
     let mut stages: BTreeMap<String, String> = BTreeMap::new();
+    let mut done: BTreeMap<String, usize> = BTreeMap::new();
     for state in pipelines::RunStore::new(root).list() {
         for record in &state.history {
+            if let Some(name) = record.employee.as_ref().filter(|_| record.ok) {
+                *done.entry(name.clone()).or_default() += 1;
+            }
             if let Some(run) = &record.run {
                 let name = format!("{} · {}", record.stage, title(&state.instruction));
                 stages.insert(run.clone(), name);
@@ -633,7 +701,21 @@ fn agents(root: &Path, settings: &AgentSettings) -> Agents {
             (name.unwrap_or_else(|| title(&run.instruction)), run)
         })
         .collect();
+    let (found, errors) = staff::load(root);
+    let employees = found
+        .into_iter()
+        .map(|employee| EmployeeRow {
+            done: done.get(&employee.name).copied().unwrap_or_default(),
+            name: employee.name,
+            job: employee.sheet.job,
+            about: employee.sheet.description,
+            profile: employee.sheet.profile.unwrap_or_default(),
+            file: employee.file,
+        })
+        .collect();
     Agents {
+        employees,
+        errors,
         profiles,
         runs,
         total,
@@ -667,7 +749,7 @@ fn collect_docs(base: &Path, dir: &Path, depth: usize, files: &mut Vec<(String, 
     }
 }
 
-const TEAM_DOCS: [&str; 5] = ["rules", "roles", "docs", "pipelines", "actions"];
+const TEAM_DOCS: [&str; 6] = ["rules", "agents", "roles", "docs", "pipelines", "actions"];
 
 fn docs(root: &Path, team: &Team) -> Vec<DocGroup> {
     let mut files = Vec::new();

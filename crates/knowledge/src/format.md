@@ -2,6 +2,8 @@ Write your reply as these four documents. Each one starts with its first-level h
 
 # Spec
 What is asked and why, in words that someone who does not read code understands. No solutions here.
+## What I understood
+The request in your own words, in two or three sentences, so the person sees at once if you got it wrong.
 ## User scenarios
 1. (P1) **Given** a starting point, **when** something happens, **then** this is seen. Most important first.
 ## Requirements

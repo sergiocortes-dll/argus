@@ -60,6 +60,8 @@ pub struct Deliver<'a> {
     pub dir: &'a Path,
     pub title: &'a str,
     pub body: &'a str,
+    // Title and description of everything the branch does, for a pull request that is already open.
+    pub whole: Option<(&'a str, &'a str)>,
 }
 
 #[derive(Debug)]
@@ -70,6 +72,16 @@ pub struct Delivered {
     pub opened: bool,
     pub url: String,
     pub comment: Comment,
+    pub description: Description,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Description {
+    NotNeeded,
+    Updated,
+    // A person changed it, so it is left as it is.
+    Edited,
+    Failed(String),
 }
 
 #[derive(Debug)]
@@ -138,6 +150,54 @@ pub fn reply_review(
     Ok(comments.len())
 }
 
+const WRITTEN: &str = "<!-- argus:";
+
+fn plain(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn fingerprint(title: &str, body: &str) -> String {
+    let text = format!("{}\n{}", plain(title), plain(body));
+    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{hash:016x}")
+}
+
+fn signed(title: &str, body: &str) -> String {
+    let body = body.trim();
+    format!("{body}\n\n{WRITTEN}{} -->", fingerprint(title, body))
+}
+
+// Whether the pull request still says what Argus wrote. Before the mark existed, that was the text of a commit.
+fn is_ours(title: &str, body: &str, commits: &[String]) -> bool {
+    match body.rsplit_once(WRITTEN) {
+        Some((text, mark)) => {
+            mark.trim().trim_end_matches("-->").trim() == fingerprint(title, text)
+        }
+        None => {
+            let text = plain(&format!("{title} {body}"));
+            commits.iter().any(|commit| plain(commit) == text)
+        }
+    }
+}
+
+fn describe(
+    host: &dyn crate::RepoHost,
+    slug: &str,
+    url: &str,
+    (title, body): (&str, &str),
+    commits: &[String],
+) -> Result<Description> {
+    let number = pull_request_number(url).context("the pull request has no number")?;
+    let (old_title, old_body) = host.pull_request(slug, number)?;
+    if !is_ours(&old_title, &old_body, commits) {
+        return Ok(Description::Edited);
+    }
+    host.update_pull_request(slug, number, title, &signed(title, body))?;
+    Ok(Description::Updated)
+}
+
 fn same_dir(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
@@ -198,6 +258,7 @@ pub fn deliver(
         && (committed || git.commits_ahead(cmd.dir, &worktree.branch).unwrap_or(1) > 0);
     git.push(cmd.dir, &worktree.branch)?;
     let mut comment = Comment::NotNeeded;
+    let mut description = Description::NotNeeded;
     let (url, opened) = match existing {
         Some(url) => {
             if news {
@@ -211,13 +272,19 @@ pub fn deliver(
                     Err(error) => Comment::Failed(format!("{error:#}")),
                 };
             }
+            if let Some(whole) = cmd.whole.filter(|(title, _)| !title.trim().is_empty()) {
+                description = git
+                    .branch_commits(cmd.dir, &repository.base_branch)
+                    .and_then(|commits| describe(&*host, &slug, &url, whole, &commits))
+                    .unwrap_or_else(|error| Description::Failed(format!("{error:#}")));
+            }
             (url, false)
         }
         None => (
             host.open_pull_request(&PullRequest {
                 repo: slug,
                 title: title.to_string(),
-                body: cmd.body.trim().to_string(),
+                body: signed(title, cmd.body),
                 source: worktree.branch.to_string(),
                 target: repository.base_branch.to_string(),
             })?,
@@ -231,6 +298,7 @@ pub fn deliver(
         opened,
         url,
         comment,
+        description,
     })
 }
 
@@ -325,6 +393,7 @@ mod tests {
             dir: &dir,
             title: "TSK-1: login",
             body: "done",
+            whole: None,
         };
         let delivered = deliver(&store, &git, &credentials, &hosts, cmd).unwrap();
         assert!(delivered.committed && delivered.opened);
@@ -357,6 +426,7 @@ mod tests {
                 dir: &dir,
                 title: "t",
                 body: "",
+                whole: None,
             },
         );
         assert!(format!("{:#}", nothing.unwrap_err()).contains("nothing to deliver"));
@@ -365,6 +435,7 @@ mod tests {
             dir: Path::new("/t/repositories/api"),
             title: "t",
             body: "",
+            whole: None,
         };
         assert!(
             format!(
@@ -378,6 +449,7 @@ mod tests {
             dir: &dir,
             title: " ",
             body: "",
+            whole: None,
         };
         assert!(deliver(&store, &git, &credentials, &hosts, untitled).is_err());
         assert!(!git.log.borrow().iter().any(|l| l.starts_with("push")));
@@ -393,6 +465,7 @@ mod tests {
             dir: &dir,
             title: "fix review",
             body: "Rounds totals.",
+            whole: None,
         };
         let delivered = deliver(&store, &git, &credentials, &hosts, cmd).unwrap();
         assert!(!delivered.opened);
@@ -406,6 +479,41 @@ mod tests {
                 format!("**fix review**\n\nRounds totals.\n\n{REPLY_MARK}")
             )]
         );
+    }
+
+    #[test]
+    fn the_open_pull_request_describes_the_whole_branch() {
+        let (store, git, credentials, mut hosts, team, dir) = team_with_worktree();
+        hosts.open_pr = Some("https://host/api-server/pull/4".into());
+        let again = |title: &str| {
+            git.repos.borrow_mut().insert(dir.clone(), "dirty".into());
+            let cmd = Deliver {
+                team: &team,
+                dir: &dir,
+                title: "fix",
+                body: "Small.",
+                whole: Some((title, "All of it.")),
+            };
+            let delivered = deliver(&store, &git, &credentials, &hosts, cmd).unwrap();
+            delivered.description
+        };
+        let text = || hosts.text.lock().unwrap().clone();
+        *hosts.text.lock().unwrap() = ("TSK-1: login".into(), "Adds login.\r\n".into());
+        assert_eq!(again("Login and tips"), Description::Updated);
+        assert_eq!(text().0, "Login and tips");
+        assert!(text().1.starts_with("All of it.\n\n<!-- argus:"));
+        assert_eq!(again("Login, tips and totals"), Description::Updated);
+        assert_eq!(again(""), Description::NotNeeded);
+        hosts
+            .text
+            .lock()
+            .unwrap()
+            .1
+            .insert_str(0, "Ask Ana first. ");
+        assert_eq!(again("Other"), Description::Edited);
+        assert_eq!(text().0, "Login, tips and totals");
+        *hosts.text.lock().unwrap() = ("Mine".into(), "By hand.".into());
+        assert_eq!(again("Other"), Description::Edited);
     }
 
     #[test]

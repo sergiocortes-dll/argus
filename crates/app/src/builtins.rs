@@ -12,6 +12,8 @@ struct Spec {
 }
 
 pub(crate) const CHECK: &str = "checks.run";
+pub(crate) const ASK: &str = "tasker.ask";
+const SPLIT: &str = "work.split";
 
 const SPECS: &[Spec] = &[
     Spec {
@@ -119,12 +121,45 @@ const SPECS: &[Spec] = &[
         args: &["docs", "read", "{path}"],
     },
     Spec {
+        name: ASK,
+        description: "Ask the tasker who wrote the spec of this work about something the spec does not answer. Use it only when your instruction gives the run of a tasker.",
+        inputs: &[
+            (
+                "run",
+                "The run of the tasker, as your instruction gives it",
+                true,
+            ),
+            ("question", "One clear question", true),
+        ],
+        args: &["tasker", "ask", "{run}", "{question}"],
+    },
+    Spec {
+        name: SPLIT,
+        description: "Start the work of each repository that the approved spec of a tasker names, each in its own worktree and run.",
+        inputs: &[
+            ("run", "The pipeline run with the spec", true),
+            ("task", "Task id", true),
+            ("then", "Pipeline each repository runs", true),
+        ],
+        args: &["pipeline", "split", "{run}", "{task}", "{then}"],
+    },
+    Spec {
         name: "deliver",
         description: "Commit a task worktree's changes, push its branch and open a pull request to its base branch. Never forces; refuses the base branch and folders that are not task worktrees.",
         inputs: &[
             ("dir", "The task worktree", true),
             ("title", "Commit and pull request title", true),
             ("body", "Commit and pull request description", false),
+            (
+                "pr_title",
+                "Title for a pull request that is already open, about the whole branch",
+                false,
+            ),
+            (
+                "pr_body",
+                "Description for a pull request that is already open, about the whole branch",
+                false,
+            ),
         ],
         args: &[
             "git",
@@ -132,6 +167,8 @@ const SPECS: &[Spec] = &[
             "{dir}",
             "--title?{title}",
             "--body?{body}",
+            "--pr-title?{pr_title}",
+            "--pr-body?{pr_body}",
         ],
     },
     Spec {
@@ -159,9 +196,16 @@ pub(crate) fn builtins(home: &Path, team: &str) -> Vec<Action> {
                     args,
                     env: vec![("ARGUS_HOME".into(), home.to_string_lossy().into_owned())],
                 },
-                timeout: Duration::from_secs(if spec.name == CHECK { 7200 } else { 600 }),
+                timeout: Duration::from_secs(if matches!(spec.name, CHECK | SPLIT) {
+                    7200
+                } else {
+                    600
+                }),
                 read_only: spec.name.ends_with(".list")
-                    || matches!(spec.name, "git.status" | "docs.find" | "docs.read" | CHECK),
+                    || matches!(
+                        spec.name,
+                        "git.status" | "docs.find" | "docs.read" | CHECK | ASK
+                    ),
                 inputs: spec
                     .inputs
                     .iter()

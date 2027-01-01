@@ -14,13 +14,17 @@ use teams_infra::{FsTeamStore, GitCli};
 
 use crate::teams::Env;
 
-pub(crate) const COMMANDS: [&str; 12] = [
+pub(crate) const COMMANDS: [&str; 13] = [
     "team", "repo", "task", "worktree", "git", "agent", "runs", "action", "pipeline", "mcp",
-    "check", "docs",
+    "check", "docs", "tasker",
 ];
 const TOKEN_VAR: &str = "ARGUS_GIT_TOKEN";
 const AGENT_KEY_VAR: &str = "ARGUS_AGENT_KEY";
-const VALUED: [&str; 15] = [
+const VALUED: [&str; 19] = [
+    "--pr-title",
+    "--pr-body",
+    "--hide",
+    "--instruction-file",
     "--user",
     "--workspace",
     "--parent",
@@ -47,11 +51,12 @@ pub(crate) const USAGE: &str = "usage:
   argus git login [--workspace <owner>] | status | disconnect | connect <github|bitbucket> <workspace> [--user <email>] [--branch <base>]
   argus git issue <repo> <number> | review <repo> <pr> | deliver <worktree> --title <title> [--body <text>]
   argus agent key <profile> | forget <profile> | run <instruction...> [--cwd <dir>]
+  argus agent list | show <employee> | adopt <employee>
   argus runs list | show <id>
   argus action list | run <name> [input=value...]
   argus check init <repo> | run <worktree or task>
   argus docs find <words, file, task or PR number...> | read <document> | build
-  argus pipeline list | init <generic|tekus> | start <name> [input=value...] [--issue <repo>#<n>] -- [instruction...]
+  argus pipeline list | init <generic|tekus|split> | start <name> [input=value...] [--issue <repo>#<n>] -- [instruction...]
   argus pipeline status [<run>] | approve <run> | reject <run> [feedback...] | retry <run> | review <run>
   git login signs in to GitHub in the browser and connects the team (workspace: your user);
   git connect reads the token from ARGUS_GIT_TOKEN or the first line of stdin;
@@ -391,7 +396,10 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                     parent: None,
                     profile: None,
                     read_only: false,
-                    role: None,
+                    rules: Vec::new(),
+                    resume: None,
+                    fork: false,
+                    hidden: Vec::new(),
                     interactive: std::io::IsTerminal::is_terminal(&std::io::stdin()),
                 },
                 &mut crate::headless::print_event,
@@ -412,19 +420,24 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
             let rules = teams_infra::load_agent_rules(&root)?;
             let (found, _) = crate::builtins::catalog(&root, &env.home, &name.to_string());
             let read_only_actions = actions::read_only_names(&found);
+            let mut policy = agent::Policy {
+                read_only: rules.read_only || p.read_only,
+                deny: rules.deny,
+                allow_commands: rules.allow_commands,
+                allow_actions: rules.allow_actions,
+                read_only_actions,
+                workdir: std::env::current_dir()
+                    .ok()
+                    .map(|dir| dir.to_string_lossy().into_owned()),
+            };
+            let hidden = p.flags.get("--hide").map_or("", |hidden| *hidden);
+            let hidden = hidden.split('|').filter(|name| !name.is_empty());
+            let hidden: Vec<String> = hidden.map(str::to_string).collect();
+            crate::headless::hide(&mut policy, &hidden);
             let server = crate::mcp::Server {
                 root: &root,
                 actions: found,
-                policy: agent::Policy {
-                    read_only: rules.read_only || p.read_only,
-                    deny: rules.deny,
-                    allow_commands: rules.allow_commands,
-                    allow_actions: rules.allow_actions,
-                    read_only_actions,
-                    workdir: std::env::current_dir()
-                        .ok()
-                        .map(|dir| dir.to_string_lossy().into_owned()),
-                },
+                policy,
                 parent: p.flags.get("--parent").copied(),
             };
             server.serve(std::io::stdin().lock(), std::io::stdout().lock())?;
@@ -435,7 +448,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
             let (found, errors) = pipelines::discover(&root);
             if found.is_empty() && errors.is_empty() {
                 println!(
-                    "No pipelines yet. Start from a template: argus pipeline init generic | tekus"
+                    "No pipelines yet. Start from a template: argus pipeline init generic | tekus | split"
                 );
             }
             for pipeline in found {
@@ -477,6 +490,9 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
             let root = store.root(&name)?.context("team has no root")?;
             let definition = pipelines::find(&root, pipeline)?;
             let (given, mut instruction) = pipeline_args(&p.words[3..])?;
+            if let Some(file) = p.flags.get("--instruction-file") {
+                instruction = std::fs::read_to_string(file).with_context(|| file.to_string())?;
+            }
             let mut extra = BTreeMap::new();
             if let Some(reference) = p.flags.get("--issue") {
                 let (repo, id) = reference
@@ -554,6 +570,90 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
             };
             crate::pipeline::drive(&runs, &definition, &mut state, &mut exec, claim)?;
             crate::pipeline::report(&definition, &state)?;
+        }
+        ["pipeline", "split", run, task, then] => {
+            let name = team()?;
+            let root = store.root(&name)?.context("team has no root")?;
+            let state = pipelines::RunStore::new(&root).load(run)?;
+            let spec = state.vars.get("spec.output").map_or("", String::as_str);
+            let loaded = store.load(&name)?;
+            let known: Vec<String> = loaded
+                .repositories()
+                .iter()
+                .map(|r| r.name.to_string())
+                .collect();
+            let parts = crate::split::parts(spec, &known)?;
+            pipelines::find(&root, then)?;
+            let mut folders = BTreeMap::new();
+            for repo in parts.keys() {
+                let existing = loaded
+                    .worktrees()
+                    .iter()
+                    .find(|w| w.task.to_string() == *task && w.repo.to_string() == *repo);
+                let folder = match existing {
+                    Some(w) => worktree_dir(&root, &w.path),
+                    None => {
+                        let cmd = CreateWorktree {
+                            team: &name,
+                            task,
+                            repo,
+                            branch: None,
+                        };
+                        create_worktree(&mut store, &git, cmd)?.path
+                    }
+                };
+                folders.insert(repo.clone(), folder);
+            }
+            let job = crate::split::Job {
+                home: &env.home,
+                root: &root,
+                team: &name.to_string(),
+                task,
+                then,
+            };
+            crate::split::start(&job, &state, &parts, spec, &folders)?;
+        }
+        ["tasker", "ask", run, ..] => {
+            let name = team()?;
+            let root = store.root(&name)?.context("team has no root")?;
+            let settings = load_settings()?;
+            let exec = crate::pipeline::Exec {
+                settings: &settings,
+                env,
+                team: &name.to_string(),
+                root: &root,
+                interactive: false,
+            };
+            println!("{}", exec.ask_tasker(run, &p.words[3..].join(" "))?);
+        }
+        ["agent", "list"] => {
+            let root = store.root(&team()?)?.context("team has no root")?;
+            let (found, errors) = staff::load(&root);
+            for employee in found {
+                let from = employee.file.map_or("built in", |_| "of the team");
+                let sheet = employee.sheet;
+                println!(
+                    "{:<16}  {:<18}  {from}  {}",
+                    sheet.job, employee.name, sheet.description
+                );
+            }
+            for error in errors {
+                eprintln!("invalid: {error}");
+            }
+        }
+        ["agent", "show", name] => {
+            let root = store.root(&team()?)?.context("team has no root")?;
+            let (found, _) = staff::load(&root);
+            let employee = found.into_iter().find(|e| e.name == name);
+            let employee = employee.with_context(|| format!("no employee {name:?}"))?;
+            let sheet = employee.sheet;
+            let profile = sheet.profile.as_deref().unwrap_or("the default");
+            println!("{} · {} · profile {profile}", employee.name, sheet.job);
+            println!("{}\n\n{}", sheet.description, sheet.instructions.trim());
+        }
+        ["agent", "adopt", name] => {
+            let root = store.root(&team()?)?.context("team has no root")?;
+            println!("wrote {}", staff::adopt(&root, name)?.display());
         }
         ["pipeline", "review", id] => {
             let name = team()?;
@@ -668,6 +768,9 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                 p.flags.get("--title").copied().unwrap_or_default(),
                 p.flags.get("--body").copied().unwrap_or_default(),
             );
+            let whole = p.flags.get("--pr-title").map(|title| {
+                commit_message(title, p.flags.get("--pr-body").copied().unwrap_or_default())
+            });
             let delivered = teams_application::deliver(
                 &store,
                 &git,
@@ -678,6 +781,9 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                     dir: &dir,
                     title: &title,
                     body: &body,
+                    whole: whole
+                        .as_ref()
+                        .map(|(title, body)| (title.as_str(), body.as_str())),
                 },
             )?;
             emit_output("pr_url", &delivered.url)?;
@@ -696,6 +802,18 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                 "{committed}pushed {} and {verb} {}",
                 delivered.branch, delivered.url
             );
+            match delivered.description {
+                teams_application::Description::NotNeeded => {}
+                teams_application::Description::Updated => {
+                    println!("its description now covers the whole branch");
+                }
+                teams_application::Description::Edited => {
+                    println!("somebody edited its description, so it stays as it is");
+                }
+                teams_application::Description::Failed(error) => {
+                    println!("could not update its description: {error}");
+                }
+            }
             match delivered.comment {
                 teams_application::Comment::NotNeeded => {}
                 teams_application::Comment::Posted => {
@@ -1006,6 +1124,10 @@ mod tests {
             check_failure: None,
             sent_back: 0,
             decisions: Vec::new(),
+            findings: None,
+            review_rounds: 0,
+            ask: None,
+            sessions: BTreeMap::new(),
         };
         let replied = crate::pipeline::answer_review(&env, &team, &pipeline, &mut state).unwrap();
         assert_eq!(replied, 0);

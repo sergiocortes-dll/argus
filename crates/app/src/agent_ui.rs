@@ -771,6 +771,7 @@ impl App {
                         system: &system,
                         cwd: &root,
                         resume: resume.as_deref(),
+                        fork: false,
                         policy: &policy,
                         mcp: mcp.as_ref(),
                     };

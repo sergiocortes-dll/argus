@@ -14,6 +14,20 @@ fn worktree<'a>(root: &Path, team: &'a Team, dir: &Path) -> Option<&'a Worktree>
     })
 }
 
+pub(crate) fn branch_commits(
+    home: &Path,
+    team: &str,
+    root: &Path,
+    dir: &Path,
+) -> Result<Vec<String>> {
+    use teams_application::{Git, TeamStore};
+    let team = teams_infra::FsTeamStore::open(home)?.load(&teams_domain::TeamName::new(team)?)?;
+    let tree = worktree(root, &team, dir).context("not a worktree of the team")?;
+    let repository = team.repositories().iter().find(|r| r.name == tree.repo);
+    let base = &repository.context("no such repository")?.base_branch;
+    GitCli.branch_commits(dir, base)
+}
+
 const DELIVERY_SECS: u64 = 120;
 
 // The commits of the run carry the title it was delivered with, or were made while it delivered.
@@ -41,8 +55,11 @@ fn facts(root: &Path, team: &Team, pipeline: Option<&Pipeline>, state: &State) -
     let var = |name: &str| state.vars.get(name).filter(|v| !v.is_empty()).cloned();
     let dir = pipeline.and_then(|pipeline| state.folder(pipeline));
     let tree = dir.as_deref().and_then(|dir| worktree(root, team, dir));
+    let known = |id: &String| team.tasks().iter().any(|task| task.id.to_string() == *id);
     let mut facts = Facts {
-        task: tree.map(|tree| tree.task.to_string()),
+        task: tree
+            .map(|tree| tree.task.to_string())
+            .or_else(|| var("task").filter(known)),
         repo: tree.map(|t| t.repo.to_string()).or_else(|| var("pr_repo")),
         branch: tree.map(|tree| tree.branch.to_string()),
         ..Facts::default()

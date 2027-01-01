@@ -53,6 +53,7 @@ actions = { path = "crates/actions" }
 engines = { path = "crates/engines" }
 pipelines = { path = "crates/pipelines" }
 checks = { path = "crates/checks" }
+staff = { path = "crates/staff" }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 base64 = "0.23"
 anthropic = { version = "0.2", default-features = false, features = ["native-tls", "rt-tokio"] }

@@ -1,14 +1,16 @@
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use teams_application::Credentials;
 
 use crate::teams::Env;
 use agent::{Outcome, Rule};
 use anyhow::{Context, Result, bail};
-use pipelines::{Executor, Pipeline, Stage, State, Status, Step, StepResult};
+use pipelines::{
+    AgentStep, Call, Executor, Pipeline, Review, Stage, State, Status, Step, StepResult,
+};
 
-use crate::config::Settings;
+use crate::config::{Profile, Settings};
 
 pub(crate) struct Exec<'a> {
     pub settings: &'a Settings,
@@ -38,69 +40,215 @@ impl Exec<'_> {
         })
     }
 
-    fn try_agent(
-        &self,
-        stage: &Stage,
-        prompt: &str,
-        cwd: Option<&Path>,
-        parent: &str,
-    ) -> Result<StepResult> {
-        let Step::Agent {
-            role,
-            profile,
-            read_only,
-            ..
-        } = &stage.step
-        else {
-            bail!("{} is not an agent stage", stage.name);
+    fn profiles(&self) -> Vec<String> {
+        self.settings.agent.profiles.keys().cloned().collect()
+    }
+
+    fn profile(&self, name: Option<&str>) -> Result<&Profile> {
+        let Some(name) = name else {
+            return Ok(&self.settings.agent.profile);
         };
-        let profile = match profile {
-            Some(name) => Some(
-                self.settings
-                    .agent
-                    .profiles
-                    .get(name)
-                    .with_context(|| format!("no agent profile {name:?} in config.toml"))?,
-            ),
+        let found = self.settings.agent.profiles.get(name);
+        found.with_context(|| format!("no agent profile {name:?} in config.toml"))
+    }
+
+    fn folder(&self, name: &str) -> String {
+        let mut parts: Vec<_> = self.root.components().rev().take(2).collect();
+        parts.reverse();
+        let folder: PathBuf = parts.into_iter().collect();
+        format!("{}/{name}", folder.to_string_lossy())
+    }
+
+    // A reviewer does not see what others said about the change; the one for quality, not even why it was made.
+    fn hidden(&self, step: &AgentStep, parent: &str, cwd: Option<&Path>) -> Vec<String> {
+        let Some(review) = step.review else {
+            let root = cwd.is_none().then(|| self.folder("secrets"));
+            return root.into_iter().collect();
+        };
+        let own = format!("pipelines/runs/{parent}.json");
+        let mut names = vec!["docs", "runs", "conversations", own.as_str()];
+        if review == Review::Quality {
+            names.extend(["tasks", "pipelines/runs"]);
+        }
+        names.into_iter().map(|name| self.folder(name)).collect()
+    }
+
+    fn try_agent(&self, call: &Call) -> Result<StepResult> {
+        let stage = call.stage;
+        let step = stage
+            .agent()
+            .with_context(|| format!("{} is not an agent stage", stage.name))?;
+        let employee = match &step.job {
+            Some(job) => Some(staff::find(self.root, job, call.employee)?),
             None => None,
         };
-        let role = role.as_deref().map(|name| self.role(name)).transpose()?;
-        let cwd = cwd.unwrap_or(self.root);
+        let sheet = employee.as_ref().map(|employee| &employee.sheet);
+        let named = step.profile.as_deref();
+        let profile = self.profile(named.or_else(|| sheet?.profile.as_deref()))?;
+        let mut rules = Vec::new();
+        rules.extend(
+            step.role
+                .as_deref()
+                .map(|name| self.role(name))
+                .transpose()?,
+        );
+        rules.extend(sheet.map(|sheet| Rule {
+            name: format!("your job: {}", sheet.job),
+            text: sheet.instructions.clone(),
+        }));
+        let cwd = call.cwd.unwrap_or(self.root);
         if !cwd.is_dir() {
             bail!("{} is not a folder", cwd.display());
         }
-        let name = profile.unwrap_or(&self.settings.agent.profile).name.clone();
-        println!("\n▶ {} on {name}", stage.name);
-        let ran = crate::headless::instruct(
-            self.settings,
-            crate::headless::Instruction {
-                prompt,
-                team: self.team,
-                root: self.root,
-                cwd,
-                home: &self.env.home,
-                key: self.key(&name),
-                parent: Some(parent),
-                profile,
-                read_only: *read_only,
-                role,
-                interactive: self.interactive,
-            },
-            &mut crate::headless::print_event,
-        )?;
+        let name = profile.name.as_str();
+        let who = employee.as_ref().map(|employee| employee.name.clone());
+        let shown = who.as_ref().map_or(String::new(), |who| format!(": {who}"));
+        println!("\n▶ {}{shown} on {name}", stage.name);
+        let run = |resume: Option<&str>| {
+            crate::headless::instruct(
+                self.settings,
+                crate::headless::Instruction {
+                    prompt: call.prompt,
+                    team: self.team,
+                    root: self.root,
+                    cwd,
+                    home: &self.env.home,
+                    key: self.key(name),
+                    parent: Some(call.parent),
+                    profile: Some(profile),
+                    read_only: step.read_only || sheet.is_some_and(|s| !staff::writes(&s.job)),
+                    rules: rules.clone(),
+                    interactive: self.interactive,
+                    resume,
+                    fork: false,
+                    hidden: self.hidden(step, call.parent, call.cwd),
+                },
+                &mut crate::headless::print_event,
+            )
+        };
+        let resume = call.resume.and_then(|session| session.strip_prefix(name));
+        let resume = resume.and_then(|session| session.strip_prefix(' '));
+        let mut ran = run(resume)?;
+        if resume.is_some() && ran.result.as_ref().is_err_and(lost_session) {
+            println!("the earlier conversation is gone; starting a new one");
+            ran = run(None)?;
+        }
         println!();
         let (ok, output) = match ran.result {
             Ok(Outcome::Done(text)) => (true, text),
             Ok(Outcome::Stopped(reason)) => (false, format!("stopped: {reason}")),
             Err(error) => (false, error.to_string()),
         };
-        Ok(StepResult {
+        let mut result = StepResult {
             ok,
             output,
             run: ran.run,
-            set: BTreeMap::new(),
-        })
+            session: ran.session.map(|session| format!("{name} {session}")),
+            employee: who,
+            ..StepResult::default()
+        };
+        if ok && step.chooses {
+            self.choose(&mut result);
+        }
+        Ok(result)
     }
+
+    // A reply that cannot be used leaves the usual employees, and says so.
+    fn choose(&self, result: &mut StepResult) {
+        let usual = staff::JOBS.map(|job| (format!("employee.{job}"), job.to_string()));
+        result.set.extend(usual);
+        match staff::choice(self.root, &self.profiles(), &result.output) {
+            Ok(choice) => {
+                for (job, name) in choice.jobs {
+                    result.set.insert(format!("employee.{job}"), name);
+                }
+                let names: Vec<&str> = choice.hires.iter().map(|h| h.name.as_str()).collect();
+                if !names.is_empty() {
+                    result.ask = Some(format!("Approve the new employee {}", names.join(" and ")));
+                }
+                let hires: Option<BTreeMap<&str, &staff::Sheet>> = (!names.is_empty()).then(|| {
+                    choice
+                        .hires
+                        .iter()
+                        .map(|h| (h.name.as_str(), &h.sheet))
+                        .collect()
+                });
+                let text = hires.and_then(|hires| serde_json::to_string(&hires).ok());
+                result.set.insert(HIRES.into(), text.unwrap_or_default());
+            }
+            Err(error) => {
+                let note = format!("\n\nThe usual employees do this work: {error:#}");
+                print!("{note}");
+                result.output.push_str(&note);
+                result.set.insert(HIRES.into(), String::new());
+            }
+        }
+    }
+
+    pub(crate) fn ask_tasker(&self, run: &str, question: &str) -> Result<String> {
+        let state = pipelines::RunStore::new(self.root).load(run)?;
+        let session = state.sessions.get(staff::TASKER);
+        let session = session.with_context(|| format!("run {run} has no tasker to ask"))?;
+        let (name, session) = session.split_once(' ').context("the session is damaged")?;
+        let tasker = state.vars.get("employee.tasker").map(String::as_str);
+        let tasker = staff::find(self.root, staff::TASKER, tasker)?;
+        let prompt = format!(
+            "Someone who is building part of this work asks you the question below. Answer it in a few sentences from the spec, what the person said and the code. If only the person who asked for the work can answer, say so and say what you would choose. Do not edit any file.\n\n{question}"
+        );
+        let ran = crate::headless::instruct(
+            self.settings,
+            crate::headless::Instruction {
+                prompt: &prompt,
+                team: self.team,
+                root: self.root,
+                cwd: self.root,
+                home: &self.env.home,
+                key: self.key(name),
+                parent: Some(run),
+                profile: Some(self.profile(Some(name))?),
+                read_only: true,
+                rules: vec![Rule {
+                    name: "your job: tasker".into(),
+                    text: tasker.sheet.instructions,
+                }],
+                interactive: false,
+                resume: Some(session),
+                fork: true,
+                hidden: vec![self.folder("secrets")],
+            },
+            &mut |_| {},
+        )?;
+        match ran.result {
+            Ok(Outcome::Done(text)) => Ok(text),
+            Ok(Outcome::Stopped(reason)) => bail!("the tasker stopped: {reason}"),
+            Err(error) => bail!("{error}"),
+        }
+    }
+}
+
+pub(crate) const HIRES: &str = "hires";
+
+fn lost_session(error: &llm::LlmError) -> bool {
+    let text = error.to_string().to_lowercase();
+    text.contains("no conversation found") || text.contains("session not found")
+}
+
+pub(crate) fn hires(state: &State) -> BTreeMap<String, staff::Sheet> {
+    let text = state.vars.get(HIRES).map_or("", String::as_str);
+    serde_json::from_str(text).unwrap_or_default()
+}
+
+// The new employees the person just approved start to exist here.
+fn hire(root: &Path, state: &mut State) -> Result<()> {
+    let hires = hires(state);
+    state.vars.remove(HIRES);
+    let approved = state.decisions.last().is_some_and(|d| d.feedback.is_none());
+    for (name, sheet) in hires.into_iter().filter(|_| approved) {
+        let text = staff::Hire { name, sheet };
+        let path = staff::hire(root, &text.name, &text.text()?)?;
+        println!("new employee {} ({})", text.name, path.display());
+    }
+    Ok(())
 }
 
 impl Executor for Exec<'_> {
@@ -110,22 +258,42 @@ impl Executor for Exec<'_> {
             .unwrap_or_default()
     }
 
+    fn branch_commits(&self, cwd: &Path) -> Vec<String> {
+        crate::library::branch_commits(&self.env.home, self.team, self.root, cwd)
+            .unwrap_or_default()
+    }
+
+    fn employees(&self) -> String {
+        staff::list(self.root, &self.profiles())
+    }
+
+    fn repositories(&self) -> String {
+        use teams_application::TeamStore;
+        let team = || {
+            let store = teams_infra::FsTeamStore::open(&self.env.home)?;
+            anyhow::Ok(store.load(&teams_domain::TeamName::new(self.team)?)?)
+        };
+        let Ok(team) = team() else {
+            return String::new();
+        };
+        let line = |r: &teams_domain::Repository| {
+            format!(
+                "- {0}: repositories/{0} (branch {1})\n",
+                r.name, r.base_branch
+            )
+        };
+        team.repositories().iter().map(line).collect()
+    }
+
     fn document_format(&self) -> String {
         knowledge::format(self.root)
     }
 
-    fn agent(
-        &mut self,
-        stage: &Stage,
-        prompt: &str,
-        cwd: Option<&Path>,
-        parent: &str,
-    ) -> StepResult {
-        self.try_agent(stage, prompt, cwd, parent)
-            .unwrap_or_else(|error| StepResult {
-                output: format!("{error:#}"),
-                ..StepResult::default()
-            })
+    fn agent(&mut self, call: Call) -> StepResult {
+        self.try_agent(&call).unwrap_or_else(|error| StepResult {
+            output: format!("{error:#}"),
+            ..StepResult::default()
+        })
     }
 
     fn action(
@@ -153,6 +321,7 @@ impl Executor for Exec<'_> {
                     output: run.output,
                     run: Some(run.run),
                     set: run.set,
+                    ..StepResult::default()
                 }
             }
             Err(error) => StepResult {
@@ -381,6 +550,13 @@ pub(crate) fn drive(
         document(exec, &team, pipeline, state);
         return runs.save(state);
     }
+    if state.status == Status::Running
+        && let Err(error) = hire(exec.root, state)
+    {
+        state.status = Status::Failed;
+        state.reason = Some(format!("{error:#}"));
+        return runs.save(state);
+    }
     document(exec, &team, pipeline, state);
     pipelines::advance(runs, pipeline, state, exec)?;
     match answer_review(exec.env, &team, pipeline, state) {
@@ -414,10 +590,7 @@ pub(crate) fn report(pipeline: &Pipeline, state: &State) -> Result<()> {
     );
     match state.status {
         Status::Waiting => {
-            let gate = state
-                .waiting_on(pipeline)
-                .and_then(|stage| stage.gate.clone())
-                .unwrap_or_default();
+            let gate = state.gate(pipeline).unwrap_or_default();
             println!("waiting: {gate}");
             println!(
                 "  argus pipeline approve {id}   |   argus pipeline reject {id} [feedback...]",
@@ -452,22 +625,19 @@ pub(crate) fn init(root: &Path, template: &str) -> Result<Vec<String>> {
             format!("no template {template:?}; templates: {}", names.join(", "))
         })?;
     let mut written = Vec::new();
-    let mut files = vec![(
-        pipelines::pipelines_dir(root).join(format!("{template}.toml")),
-        *text,
-    )];
-    for (role, body) in pipelines::ROLES {
-        if text.contains(&format!("role = \"{role}\"")) {
-            files.push((root.join("roles").join(format!("{role}.md")), body));
-        }
-    }
-    for (path, body) in files {
+    let mut names = vec![(template, *text)];
+    // Each repository of a split runs this one.
+    names.extend(
+        pipelines::TEMPLATES
+            .iter()
+            .filter(|(name, _)| template == "split" && *name == "generic"),
+    );
+    for (name, body) in names {
+        let path = pipelines::pipelines_dir(root).join(format!("{name}.toml"));
         if path.exists() {
             continue;
         }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
+        std::fs::create_dir_all(pipelines::pipelines_dir(root))?;
         std::fs::write(&path, body)?;
         written.push(path.display().to_string());
     }

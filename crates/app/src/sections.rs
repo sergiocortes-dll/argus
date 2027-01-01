@@ -257,6 +257,35 @@ pub(crate) fn agents(c: &mut Page<'_>, factory: &Factory, (x, y, w): At, now: u6
     let Some(Data::Agents(data)) = &factory.page else {
         return loading(c, factory, (x, y, w));
     };
+    for employee in &data.employees {
+        let engine = match employee.profile.as_str() {
+            "" => String::new(),
+            profile => format!(" · {profile}"),
+        };
+        let times = match employee.done {
+            0 => String::new(),
+            1 => "1 stage done".into(),
+            many => format!("{many} stages done"),
+        };
+        let title = match employee.name == employee.job {
+            true => employee.name.clone(),
+            false => format!("{} · {}", employee.name, employee.job),
+        };
+        let item = Row {
+            title: &title,
+            detail: &format!("{}{engine}", employee.about),
+            right: (&times, MUTED),
+            hit: employee
+                .file
+                .clone()
+                .map(|file| Hit::Show(Screen::Doc(file))),
+        };
+        y = row(c, (x, y, w), item);
+    }
+    for error in &data.errors {
+        y = hint(c, (x, y, w), error);
+    }
+    y = group(c, (x, y + 10.0 * u, w), "Engines");
     for profile in &data.profiles {
         let detail = match profile.stages.is_empty() {
             true => "No pipeline stage uses it.".into(),

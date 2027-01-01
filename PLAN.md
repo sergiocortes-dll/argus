@@ -262,7 +262,14 @@ Goal: the developer plans and sends one instruction; agents do the rest inside t
 - F17-3 ✅ The Docs page and the route of each work; from a file or a task to all its work.
 - F17-4 ✅ `docs.find` and `docs.read` for agents, `argus docs find | read | build` for people.
 
-Next parts, in order: a lead with its team and two reviewers, watching pull requests, training. Each starts when the one before is delivered.
+### Phase 18 — Factory v2, part 4: the lead and its team
+- F18-1 ✅ Employees as files (`<team>/agents/`), one built in for each job; the lead chooses them and proposes new ones, which the person approves.
+- F18-2 ✅ One implementer plans and builds in the same conversation.
+- F18-3 ✅ Two reviewers in clean, read-only conversations; serious findings go back, up to two rounds.
+- F18-4 ✅ A tasker splits large work among repositories without summarising it, and answers questions.
+- F18-5 ✅ An open pull request is described as a whole, unless somebody edited it.
+
+Next parts, in order: watching pull requests, training. Each starts when the one before is delivered.
 
 ### Later
 MCP client (`rmcp`), AI autocomplete, shareable themes, GitLab / Azure DevOps adapters.

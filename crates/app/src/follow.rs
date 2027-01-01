@@ -125,7 +125,7 @@ impl Watcher {
             Status::Waiting => {
                 let gate = pipelines::find(&self.root, &state.pipeline)
                     .ok()
-                    .and_then(|p| state.waiting_on(&p).and_then(|s| s.gate.clone()))
+                    .and_then(|p| state.gate(&p))
                     .unwrap_or_default();
                 format!("waiting for you: {gate} (open Pipelines to decide)")
             }

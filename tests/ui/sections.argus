@@ -31,7 +31,7 @@ key 3
 wait-for No pipelines yet
 shot pipelines-empty
 click-text Add the generic pipeline
-wait-for generic: Plan, build and review
+wait-for generic: One implementer plans and builds
 expect plan (you approve)
 shot pipelines
 key 2
@@ -48,7 +48,7 @@ key escape
 wait-for TSK-2  Add totals to the report
 click-text Agents
 wait-for claude · Anthropic API
-expect Works on generic / plan
+expect Works on generic / lead, generic / plan
 expect No agent has worked
 shot agents
 click-text Talk to the agent

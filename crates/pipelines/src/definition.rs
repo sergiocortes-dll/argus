@@ -21,14 +21,31 @@ pub struct Input {
     pub folder: bool,
 }
 
+// What a review looks at: the work against what was asked, or only the code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Review {
+    Task,
+    Quality,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AgentStep {
+    pub prompt: String,
+    pub role: Option<String>,
+    pub profile: Option<String>,
+    pub read_only: bool,
+    pub job: Option<String>,
+    // Stages with the same session are one conversation.
+    pub session: Option<String>,
+    pub review: Option<Review>,
+    // The reply chooses who does each job.
+    pub chooses: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
-    Agent {
-        prompt: String,
-        role: Option<String>,
-        profile: Option<String>,
-        read_only: bool,
-    },
+    Agent(AgentStep),
     Action {
         action: String,
         inputs: BTreeMap<String, String>,
@@ -53,6 +70,19 @@ pub struct Pipeline {
     pub inputs: Vec<Input>,
     pub stages: Vec<Stage>,
     pub reply_on_review: bool,
+}
+
+impl Stage {
+    pub fn agent(&self) -> Option<&AgentStep> {
+        match &self.step {
+            Step::Agent(step) => Some(step),
+            Step::Action { .. } => None,
+        }
+    }
+
+    pub fn is_review(&self) -> bool {
+        self.agent().is_some_and(|step| step.review.is_some())
+    }
 }
 
 impl Pipeline {
@@ -90,6 +120,11 @@ struct StageFile {
     profile: Option<String>,
     #[serde(default)]
     read_only: bool,
+    job: Option<String>,
+    session: Option<String>,
+    review: Option<Review>,
+    #[serde(default)]
+    chooses: bool,
     action: Option<String>,
     #[serde(default)]
     inputs: BTreeMap<String, String>,
@@ -129,6 +164,10 @@ pub fn parse(name: &str, text: &str) -> Result<Pipeline> {
         "issue",
         "issue_title",
         "issue_url",
+        "run_id",
+        crate::run::EMPLOYEES,
+        crate::run::REPOSITORIES,
+        crate::run::BRANCH_SO_FAR,
         crate::run::RECENT_COMMITS,
         crate::run::DOCUMENT_FORMAT,
     ]
@@ -152,16 +191,32 @@ pub fn parse(name: &str, text: &str) -> Result<Pipeline> {
                 if !stage.inputs.is_empty() {
                     bail!("{label}: inputs belong to action stages");
                 }
-                Step::Agent {
+                if stage.review.is_some() && stage.session.is_some() {
+                    bail!("{label}: a review starts a new session every time");
+                }
+                Step::Agent(AgentStep {
                     prompt,
                     role: stage.role,
                     profile: stage.profile,
-                    read_only: stage.read_only,
-                }
+                    read_only: stage.read_only || stage.review.is_some(),
+                    job: stage.job,
+                    session: stage.session,
+                    review: stage.review,
+                    chooses: stage.chooses,
+                })
             }
             (None, Some(action)) => {
-                if stage.role.is_some() || stage.profile.is_some() || stage.read_only {
-                    bail!("{label}: role, profile and read_only belong to agent stages");
+                if stage.role.is_some()
+                    || stage.profile.is_some()
+                    || stage.read_only
+                    || stage.job.is_some()
+                    || stage.session.is_some()
+                    || stage.review.is_some()
+                    || stage.chooses
+                {
+                    bail!(
+                        "{label}: role, profile, read_only, job, session, review and chooses belong to agent stages"
+                    );
                 }
                 Step::Action {
                     action,
@@ -171,12 +226,13 @@ pub fn parse(name: &str, text: &str) -> Result<Pipeline> {
             _ => bail!("{label}: give either prompt (an agent stage) or action"),
         };
         if let Some(back) = &stage.back {
-            if stage.gate.is_none() && matches!(step, Step::Agent { .. }) {
+            let reviews = matches!(&step, Step::Agent(agent) if agent.review.is_some());
+            if stage.gate.is_none() && matches!(step, Step::Agent(_)) && !reviews {
                 bail!("{label}: back needs a gate in an agent stage");
             }
             let earlier = stages
                 .iter()
-                .any(|s: &Stage| &s.name == back && matches!(s.step, Step::Agent { .. }));
+                .any(|s: &Stage| &s.name == back && matches!(s.step, Step::Agent(_)));
             if !earlier && (back != &stage.name || stage.gate.is_none()) {
                 bail!("{label}: back must name this or an earlier agent stage");
             }
@@ -188,7 +244,7 @@ pub fn parse(name: &str, text: &str) -> Result<Pipeline> {
             .map(String::as_str)
             .collect();
         match &step {
-            Step::Agent { prompt, .. } => texts.push(prompt),
+            Step::Agent(agent) => texts.push(&agent.prompt),
             Step::Action { inputs, .. } => texts.extend(inputs.values().map(String::as_str)),
         }
         for text in texts {
@@ -210,7 +266,8 @@ pub fn parse(name: &str, text: &str) -> Result<Pipeline> {
         }
         known.insert(format!("{}.output", stage.name));
         known.insert(format!("{}.result", stage.name));
-        if matches!(step, Step::Agent { .. }) {
+        known.insert(format!("{}.verdict", stage.name));
+        if matches!(step, Step::Agent(_)) {
             known.insert(format!("{}.pr", stage.name));
             known.insert(format!("{}.title", stage.name));
         }

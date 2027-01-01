@@ -150,6 +150,21 @@ impl Bitbucket {
 }
 
 impl Bitbucket {
+    fn pull_request_url(&self, repo: &str, n: &str) -> Result<String> {
+        Ok(format!(
+            "{}/repositories/{}/{}/pullrequests/{}",
+            self.api,
+            self.workspace,
+            slug(repo)?,
+            number(n)?
+        ))
+    }
+
+    fn read_pull_request(&self, repo: &str, n: &str) -> Result<Value> {
+        let body = self.get(&self.pull_request_url(repo, n)?)?.body;
+        serde_json::from_str(&body).context("unexpected Bitbucket answer")
+    }
+
     fn post_comment(&self, repo: &str, n: &str, request: &Value) -> Result<()> {
         let url = format!(
             "{}/repositories/{}/{}/pullrequests/{}/comments",
@@ -159,7 +174,11 @@ impl Bitbucket {
             number(n)?
         );
         let auth = Auth::Basic(&self.user, &self.token);
-        match self.http.post_json(&url, &auth, &[], request)?.status {
+        match self
+            .http
+            .send_json("POST", &url, &auth, &[], request)?
+            .status
+        {
             200..=299 => Ok(()),
             401 => bail!("Bitbucket rejected the email or API token (401)"),
             403 => bail!(
@@ -234,6 +253,32 @@ impl RepoHost for Bitbucket {
         self.post_comment(repo, n, &json!({"content": {"raw": body}}))
     }
 
+    fn pull_request(&self, repo: &str, n: &str) -> Result<(String, String)> {
+        let answer = self.read_pull_request(repo, n)?;
+        Ok((text(&answer["title"]), text(&answer["description"])))
+    }
+
+    fn update_pull_request(&self, repo: &str, n: &str, title: &str, body: &str) -> Result<()> {
+        // Bitbucket replaces the reviewers too, so they go back as they were.
+        let reviewers: Vec<Value> = self.read_pull_request(repo, n)?["reviewers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|reviewer| json!({"uuid": reviewer["uuid"]}))
+            .collect();
+        let url = self.pull_request_url(repo, n)?;
+        let auth = Auth::Basic(&self.user, &self.token);
+        let request = json!({"title": title, "description": body, "reviewers": reviewers});
+        match self
+            .http
+            .send_json("PUT", &url, &auth, &[], &request)?
+            .status
+        {
+            200..=299 => Ok(()),
+            status => bail!("Bitbucket refused the new description ({status})"),
+        }
+    }
+
     fn issue(&self, repo: &str, id: &str) -> Result<Issue> {
         let url = format!(
             "{}/repositories/{}/{}/issues/{id}",
@@ -265,9 +310,13 @@ impl RepoHost for Bitbucket {
             "source": {"branch": {"name": pr.source}},
             "destination": {"branch": {"name": pr.target}},
         });
-        let response =
-            self.http
-                .post_json(&url, &Auth::Basic(&self.user, &self.token), &[], &body)?;
+        let response = self.http.send_json(
+            "POST",
+            &url,
+            &Auth::Basic(&self.user, &self.token),
+            &[],
+            &body,
+        )?;
         let answer: Value = serde_json::from_str(&response.body).unwrap_or(Value::Null);
         match response.status {
             200..=299 => Ok(text(&answer["links"]["html"]["href"])),
@@ -411,6 +460,16 @@ fn next_link(header: Option<&str>) -> Option<String> {
 }
 
 impl GitHub {
+    fn pull_request_url(&self, repo: &str, n: &str) -> Result<String> {
+        Ok(format!(
+            "{}/repos/{}/{}/pulls/{}",
+            self.api,
+            self.workspace,
+            slug(repo)?,
+            number(n)?
+        ))
+    }
+
     fn json(&self, url: &str) -> Result<Value> {
         serde_json::from_str(&self.get(url)?.body).context("unexpected GitHub answer")
     }
@@ -424,7 +483,8 @@ impl GitHub {
             self.workspace,
             slug(repo)?
         );
-        let response = self.http.post_json(
+        let response = self.http.send_json(
+            "POST",
             &url,
             &Auth::Bearer(&self.token),
             &GITHUB_HEADERS,
@@ -528,6 +588,25 @@ impl RepoHost for GitHub {
         self.post_comment(repo, &format!("issues/{}/comments", number(n)?), body)
     }
 
+    fn pull_request(&self, repo: &str, n: &str) -> Result<(String, String)> {
+        let answer = self.json(&self.pull_request_url(repo, n)?)?;
+        Ok((text(&answer["title"]), text(&answer["body"])))
+    }
+
+    fn update_pull_request(&self, repo: &str, n: &str, title: &str, body: &str) -> Result<()> {
+        let url = self.pull_request_url(repo, n)?;
+        let auth = Auth::Bearer(&self.token);
+        let request = json!({"title": title, "body": body});
+        match self
+            .http
+            .send_json("PATCH", &url, &auth, &GITHUB_HEADERS, &request)?
+            .status
+        {
+            200..=299 => Ok(()),
+            status => bail!("GitHub refused the new description ({status})"),
+        }
+    }
+
     fn issue(&self, repo: &str, id: &str) -> Result<Issue> {
         let url = format!(
             "{}/repos/{}/{}/issues/{id}",
@@ -555,9 +634,13 @@ impl RepoHost for GitHub {
         );
         let body =
             json!({"title": pr.title, "body": pr.body, "head": pr.source, "base": pr.target});
-        let response =
-            self.http
-                .post_json(&url, &Auth::Bearer(&self.token), &GITHUB_HEADERS, &body)?;
+        let response = self.http.send_json(
+            "POST",
+            &url,
+            &Auth::Bearer(&self.token),
+            &GITHUB_HEADERS,
+            &body,
+        )?;
         let answer: Value = serde_json::from_str(&response.body).unwrap_or(Value::Null);
         match response.status {
             200..=299 => Ok(text(&answer["html_url"])),
@@ -876,6 +959,46 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Value>(&sent.body).unwrap(),
             json!({"content": {"raw": "Done."}})
+        );
+    }
+
+    #[test]
+    fn the_text_of_a_pull_request_is_read_and_replaced() {
+        let (base, requests) = serve(|_| vec![ok(r#"{"title":"Login","body":null}"#), ok("{}")]);
+        let host = github(&base);
+        assert_eq!(
+            host.pull_request("api", "3").unwrap(),
+            ("Login".into(), String::new())
+        );
+        requests.recv().unwrap();
+        host.update_pull_request("api", "3", "All", "b").unwrap();
+        let sent = requests.recv().unwrap();
+        assert_eq!(sent.line, "PATCH /repos/acme/api/pulls/3 HTTP/1.1");
+        assert_eq!(
+            serde_json::from_str::<Value>(&sent.body).unwrap(),
+            json!({"title": "All", "body": "b"})
+        );
+        assert!(host.pull_request("api", "3/../4").is_err());
+        let (base, requests) = serve(|_| {
+            vec![
+                ok(
+                    r#"{"title":"Login","description":"d","reviewers":[{"uuid":"{a}","nickname":"ana"}]}"#,
+                ),
+                ok("{}"),
+            ]
+        });
+        bitbucket(&base)
+            .update_pull_request("ark_db", "9", "All", "b")
+            .unwrap();
+        requests.recv().unwrap();
+        let sent = requests.recv().unwrap();
+        assert_eq!(
+            sent.line,
+            "PUT /repositories/tekusco/ark_db/pullrequests/9 HTTP/1.1"
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&sent.body).unwrap(),
+            json!({"title": "All", "description": "b", "reviewers": [{"uuid": "{a}"}]})
         );
     }
 

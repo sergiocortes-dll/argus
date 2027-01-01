@@ -48,6 +48,8 @@ pub struct Request<'a> {
     pub system: &'a str,
     pub cwd: &'a Path,
     pub resume: Option<&'a str>,
+    // Leaves the resumed session as it was.
+    pub fork: bool,
     pub policy: &'a Policy,
     pub mcp: Option<&'a McpServer>,
 }
@@ -319,6 +321,7 @@ mod tests {
             system: "rules",
             cwd: Path::new("."),
             resume: Some("s-1"),
+            fork: true,
             policy: &policy,
             mcp: None,
         };
@@ -330,7 +333,7 @@ mod tests {
             timeout: Duration::from_secs(60),
         };
         let line = args(&claude, &request).join(" ");
-        assert!(line.contains("--resume s-1"));
+        assert!(line.contains("--resume s-1 --fork-session"));
         assert!(line.contains("--permission-mode acceptEdits"));
         assert!(line.contains("--disallowedTools=Read(**/secrets/**),Edit(**/secrets/**)"));
         assert!(line.contains("--allowedTools=Bash(cargo test:*)"));
@@ -408,6 +411,7 @@ mod tests {
             system: "be brief",
             cwd: Path::new("."),
             resume: None,
+            fork: false,
             policy: &policy,
             mcp: None,
         };

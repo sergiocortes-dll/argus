@@ -143,6 +143,10 @@ impl Git for FakeGit {
         ))
     }
 
+    fn branch_commits(&self, _dir: &Path, _base: &Branch) -> Result<Vec<String>> {
+        Ok(vec!["TSK-1: login\n\nAdds  login.\n".into()])
+    }
+
     fn push(&self, dir: &Path, branch: &Branch) -> Result<()> {
         self.note(format!("push {} {branch}", dir.display()));
         Ok(())
@@ -179,6 +183,7 @@ pub(crate) struct FakeHosts {
     pub renews: Option<String>,
     pub comments: Vec<crate::ReviewComment>,
     pub replies: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
+    pub text: std::sync::Arc<std::sync::Mutex<(String, String)>>,
 }
 
 impl FakeHosts {
@@ -196,6 +201,7 @@ impl FakeHosts {
                 body: "rename this".into(),
             }],
             replies: Default::default(),
+            text: Default::default(),
         }
     }
 }
@@ -206,6 +212,7 @@ struct FakeHost {
     open_pr: Option<String>,
     comments: Vec<crate::ReviewComment>,
     replies: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
+    text: std::sync::Arc<std::sync::Mutex<(String, String)>>,
 }
 
 impl RepoHost for FakeHost {
@@ -264,6 +271,15 @@ impl RepoHost for FakeHost {
         Ok(())
     }
 
+    fn pull_request(&self, _repo: &str, _number: &str) -> Result<(String, String)> {
+        Ok(self.text.lock().unwrap().clone())
+    }
+
+    fn update_pull_request(&self, _: &str, _: &str, title: &str, body: &str) -> Result<()> {
+        *self.text.lock().unwrap() = (title.into(), body.into());
+        Ok(())
+    }
+
     fn comment(&self, _repo: &str, number: &str, body: &str) -> Result<()> {
         self.verify()?;
         self.replies
@@ -300,6 +316,7 @@ impl Hosts for FakeHosts {
             open_pr: self.open_pr.clone(),
             comments: self.comments.clone(),
             replies: self.replies.clone(),
+            text: self.text.clone(),
         }))
     }
 }

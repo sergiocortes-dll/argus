@@ -22,13 +22,31 @@ pub(crate) struct Instruction<'a> {
     pub parent: Option<&'a str>,
     pub profile: Option<&'a crate::config::Profile>,
     pub read_only: bool,
-    pub role: Option<Rule>,
+    pub rules: Vec<Rule>,
     pub interactive: bool,
+    pub resume: Option<&'a str>,
+    pub fork: bool,
+    // What this agent must not see, on top of the rules of the team.
+    pub hidden: Vec<String>,
 }
 
 pub(crate) struct Ran {
     pub result: Result<Outcome, LlmError>,
     pub run: Option<String>,
+    pub session: Option<String>,
+}
+
+// With the documents hidden, the searches that could show them go too.
+pub(crate) fn hide(policy: &mut Policy, hidden: &[String]) {
+    if hidden.is_empty() {
+        return;
+    }
+    policy.deny.extend(hidden.iter().cloned());
+    if !hidden.iter().any(|name| name.ends_with("/docs")) {
+        return;
+    }
+    let searches = |action: &String| action.starts_with("docs.") || action == crate::builtins::ASK;
+    policy.allow_actions.retain(|action| !searches(action));
 }
 
 struct Refuse(Rc<RefCell<Trace>>);
@@ -98,7 +116,7 @@ pub(crate) fn instruct(
     on: &mut dyn FnMut(&AgentEvent),
 ) -> Result<Ran> {
     let rules = teams_infra::load_agent_rules(task.root)?;
-    let policy = Policy {
+    let mut policy = Policy {
         read_only: rules.read_only || task.read_only,
         deny: rules.deny,
         allow_commands: rules.allow_commands,
@@ -108,11 +126,12 @@ pub(crate) fn instruct(
             &crate::builtins::catalog(task.root, task.home, task.team).0,
         ),
     };
+    hide(&mut policy, &task.hidden);
     let mut rule_files: Vec<Rule> = teams_infra::load_rule_files(task.root)
         .into_iter()
         .map(|(name, text)| Rule { name, text })
         .collect();
-    rule_files.extend(task.role);
+    rule_files.extend(task.rules);
     let profile = task.profile.unwrap_or(&settings.agent.profile);
     let engine_name = if profile.model.is_empty() {
         profile.name.clone()
@@ -138,6 +157,7 @@ pub(crate) fn instruct(
         on(&event);
     };
     let prompt = briefing(&environment, task.prompt);
+    let mut session = None;
     let result = match profile.engine() {
         Some(engine) => {
             let system = team_context(Some(task.team), &rule_files);
@@ -150,6 +170,9 @@ pub(crate) fn instruct(
             } else {
                 None
             };
+            if let Some(mcp) = mcp.as_mut().filter(|_| !task.hidden.is_empty()) {
+                mcp.args.extend(["--hide".into(), task.hidden.join("|")]);
+            }
             if let (Some(mcp), Some(channel)) = (&mut mcp, &channel) {
                 mcp.env.extend(channel.env());
             }
@@ -157,11 +180,14 @@ pub(crate) fn instruct(
                 prompt: &prompt,
                 system: &system,
                 cwd: task.cwd,
-                resume: None,
+                resume: task.resume,
+                fork: task.fork,
                 policy: &policy,
                 mcp: mcp.as_ref(),
             };
-            let outcome = engine.run(&request, &cancel, &mut forward).outcome;
+            let finish = engine.run(&request, &cancel, &mut forward);
+            session = finish.session;
+            let outcome = finish.outcome;
             for (approval, allowed) in channel.iter().flat_map(|c| c.decisions()) {
                 trace.borrow_mut().approval(&approval, allowed);
             }
@@ -200,7 +226,11 @@ pub(crate) fn instruct(
     if let Ok(trace) = Rc::try_unwrap(trace) {
         trace.into_inner().finish(&result);
     }
-    Ok(Ran { result, run })
+    Ok(Ran {
+        result,
+        run,
+        session,
+    })
 }
 
 pub(crate) fn print_event(event: &AgentEvent) {
@@ -268,5 +298,21 @@ mod tests {
         assert!(shown.contains("bash wants to run: git push"));
         assert!(shown.contains("line 19") && !shown.contains("line 20"));
         assert!(shown.contains("… 10 more lines"));
+    }
+
+    #[test]
+    fn hidden_documents_cannot_be_searched_either() {
+        let policy = |hidden: &str| {
+            let mut policy = Policy {
+                allow_actions: vec!["docs.find".into(), "verify".into(), "tasker.ask".into()],
+                ..Policy::default()
+            };
+            hide(&mut policy, &[hidden.into()]);
+            policy
+        };
+        let secrets = policy("teams/acme/secrets");
+        assert_eq!(secrets.allow_actions.len(), 3);
+        assert_eq!(secrets.deny, ["teams/acme/secrets"]);
+        assert_eq!(policy("teams/acme/docs").allow_actions, ["verify"]);
     }
 }

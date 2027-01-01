@@ -47,6 +47,15 @@ impl GitCli {
         Ok(text)
     }
 
+    fn ahead_of(&self, dir: &Path, base: &Branch) -> String {
+        let remote = format!("origin/{base}");
+        if self.has_ref(dir, &format!("refs/remotes/{remote}")) {
+            format!("{remote}..HEAD")
+        } else {
+            format!("{base}..HEAD")
+        }
+    }
+
     pub fn recent_titles(&self, dir: &Path, limit: u32) -> Result<Vec<String>> {
         let limit = format!("--max-count={limit}");
         let args = ["log", "--no-merges", "--format=%s", limit.as_str()];
@@ -226,13 +235,23 @@ impl Git for GitCli {
         self.run(Some(dir), args).map(drop)
     }
 
+    fn branch_commits(&self, dir: &Path, base: &Branch) -> Result<Vec<String>> {
+        let range = self.ahead_of(dir, base);
+        let args = [
+            "log",
+            "--no-merges",
+            "--reverse",
+            "-z",
+            "--format=%B",
+            &range,
+        ];
+        let log = self.run(Some(dir), args)?;
+        let messages = log.split('\0').map(|message| message.trim().to_owned());
+        Ok(messages.filter(|message| !message.is_empty()).collect())
+    }
+
     fn commits_ahead(&self, dir: &Path, base: &Branch) -> Result<u32> {
-        let remote = format!("origin/{base}");
-        let range = if self.has_ref(dir, &format!("refs/remotes/{remote}")) {
-            format!("{remote}..HEAD")
-        } else {
-            format!("{base}..HEAD")
-        };
+        let range = self.ahead_of(dir, base);
         let count = self.run(Some(dir), ["rev-list", "--count", range.as_str()])?;
         count
             .trim()
@@ -380,6 +399,10 @@ mod tests {
         git.commit_all(&fresh, "TSK-1: login", "body").unwrap();
         assert!(!git.has_changes(&fresh).unwrap());
         assert_eq!(git.commits_ahead(&fresh, &develop).unwrap(), 1);
+        assert_eq!(
+            git.branch_commits(&fresh, &develop).unwrap(),
+            ["TSK-1: login\n\nbody"]
+        );
         git.push(&fresh, &Branch::new("feature/new").unwrap())
             .unwrap();
         let pushed = git

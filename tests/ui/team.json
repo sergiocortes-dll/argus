@@ -1,0 +1,5 @@
+[
+  {
+    "text": "ana knows this language best.\n<team>\nimplementer = \"ana\"\n\n[new.ana]\njob = \"implementer\"\ndescription = \"Small scripts\"\ninstructions = '''\nKeep it short.\n'''\n</team>\n\n# Spec\nAdd the tip.\n\n# Plan\nOne line.\n\n# Work\n- src: add the tip to the total\n\n<pull-request>\nTitle: add the tip\nAdds it.\n</pull-request>\n\nVerdict: pass"
+  }
+]

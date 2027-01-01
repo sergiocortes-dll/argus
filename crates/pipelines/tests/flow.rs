@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use pipelines::{Executor, RunStore, Stage, Status, StepResult};
+use pipelines::{Call, Executor, RunStore, Stage, Status, StepResult};
 
 #[derive(Default)]
 struct Fake {
@@ -13,6 +13,11 @@ struct Fake {
     title_only_after: Option<usize>,
     commits: Vec<&'static str>,
     delivered: Vec<BTreeMap<String, String>>,
+    lead: Vec<String>,
+    hires: bool,
+    calls: Vec<(String, Option<String>, Option<String>)>,
+    verdicts: Vec<&'static str>,
+    delivered_before: Vec<&'static str>,
 }
 
 impl Executor for Fake {
@@ -20,18 +25,59 @@ impl Executor for Fake {
         self.commits.iter().map(|c| c.to_string()).collect()
     }
 
-    fn agent(
-        &mut self,
-        stage: &Stage,
-        prompt: &str,
-        cwd: Option<&Path>,
-        parent: &str,
-    ) -> StepResult {
+    fn branch_commits(&self, _: &Path) -> Vec<String> {
+        self.delivered_before
+            .iter()
+            .map(|c| c.to_string())
+            .collect()
+    }
+
+    fn employees(&self) -> String {
+        "implementer:\n- ana: Rust".into()
+    }
+
+    fn agent(&mut self, call: Call) -> StepResult {
+        let Call {
+            stage,
+            prompt,
+            cwd,
+            parent,
+            ..
+        } = call;
+        if stage.name == "lead" {
+            self.lead.push(prompt.to_string());
+            let hires = std::mem::take(&mut self.hires);
+            return StepResult {
+                ok: true,
+                output: "the usual".into(),
+                set: BTreeMap::from([("employee.implementer".into(), "ana".into())]),
+                ask: hires.then(|| "Approve the new employee ana".into()),
+                ..StepResult::default()
+            };
+        }
+        self.calls.push((
+            stage.name.clone(),
+            call.employee.map(str::to_string),
+            call.resume.map(str::to_string),
+        ));
         self.prompts.push((
             stage.name.clone(),
             prompt.to_string(),
             cwd.map(Path::to_path_buf),
         ));
+        if stage.is_review() {
+            let verdict = match self.verdicts.is_empty() {
+                true => "Verdict: pass",
+                false => self.verdicts.remove(0),
+            };
+            return StepResult {
+                ok: self.fail != Some(stage.name.as_str()),
+                output: format!("{} report #{}\n{verdict}", stage.name, self.prompts.len()),
+                run: Some(format!("{parent}-{}", self.prompts.len())),
+                session: Some(format!("s{}", self.prompts.len())),
+                ..StepResult::default()
+            };
+        }
         let text = match self.title_only_after {
             Some(limit) if self.prompts.len() > limit => "",
             _ => "\n\nAdds login",
@@ -45,7 +91,8 @@ impl Executor for Fake {
                 self.prompts.len()
             ),
             run: Some(format!("{parent}-{}", self.prompts.len())),
-            set: BTreeMap::new(),
+            session: Some(format!("s{}", self.prompts.len())),
+            ..StepResult::default()
         }
     }
 
@@ -81,8 +128,8 @@ impl Executor for Fake {
         (action == "worktree.new").then(|| StepResult {
             ok: true,
             output: format!("made {}", inputs["task"]),
-            run: None,
             set: BTreeMap::from([("worktree".to_string(), format!("/w/{}", inputs["task"]))]),
+            ..StepResult::default()
         })
     }
 }
@@ -130,16 +177,23 @@ fn tekus_template_runs_with_gates_feedback_and_saves() {
     pipelines::approve(&mut state).unwrap();
     pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
     assert_eq!(state.status, Status::Waiting);
-    assert_eq!(state.waiting_on(&pipeline).unwrap().name, "review");
+    assert_eq!(state.waiting_on(&pipeline).unwrap().name, "review-quality");
     assert!(exec.prompts[1].1.contains("plan output #1"));
     let skipped = state.history.iter().find(|r| r.stage == "verify").unwrap();
     assert!(skipped.summary.contains("skipped"));
 
     pipelines::reject(&mut state, &pipeline, Some("tests are missing")).unwrap();
     pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
-    assert_eq!(exec.prompts[3].0, "implement");
-    assert!(exec.prompts[3].1.contains("tests are missing"));
-    assert_eq!(state.waiting_on(&pipeline).unwrap().name, "review");
+    assert_eq!(exec.prompts[4].0, "implement");
+    assert!(exec.prompts[4].1.contains("review-task report #3"));
+    assert!(
+        exec.prompts[5]
+            .1
+            .contains("afterwards, if anything: tests are missing")
+    );
+    assert!(!exec.prompts[6].1.contains("tests are missing"));
+    assert!(exec.prompts[4].1.contains("tests are missing"));
+    assert_eq!(state.waiting_on(&pipeline).unwrap().name, "review-quality");
     assert!(!state.vars.contains_key("feedback"));
 
     pipelines::approve(&mut state).unwrap();
@@ -163,7 +217,7 @@ fn tekus_template_runs_with_gates_feedback_and_saves() {
         .find(|p| p.0 == "implement")
         .unwrap();
     assert!(last.1.contains("- ana: rename x"));
-    assert_eq!(state.waiting_on(&pipeline).unwrap().name, "review");
+    assert_eq!(state.waiting_on(&pipeline).unwrap().name, "review-quality");
     fs::remove_dir_all(&root).unwrap();
 }
 
@@ -234,7 +288,7 @@ fn a_failed_delivery_is_retried_alone_and_reports_the_checks() {
     pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
     pipelines::approve(&mut state).unwrap();
     pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
-    let review = &exec.prompts.last().unwrap().1;
+    let review = &exec.prompts[2].1;
     assert!(review.contains("Result: 2 passed"));
     assert!(review.contains("Ran 50 tests"));
 
@@ -311,7 +365,7 @@ fn a_run_stopped_before_any_stage_retries_where_it_was() {
     let (root, pipeline, _, (mut state, _claim)) = generic("retry-start");
     state.status = Status::Failed;
     state.reason = Some("the git provider is not ready".into());
-    assert_eq!(pipelines::retry(&mut state, &pipeline).unwrap(), "plan");
+    assert_eq!(pipelines::retry(&mut state, &pipeline).unwrap(), "lead");
     assert_eq!(state.next, 0);
     fs::remove_dir_all(&root).unwrap();
 }
@@ -377,9 +431,18 @@ fn a_failed_check_goes_back_to_the_agent_with_its_output() {
     pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
     pipelines::approve(&mut state).unwrap();
     pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
-    assert_eq!(state.waiting_on(&pipeline).unwrap().name, "review");
+    assert_eq!(state.waiting_on(&pipeline).unwrap().name, "review-quality");
     let stages: Vec<&str> = exec.prompts.iter().map(|p| p.0.as_str()).collect();
-    assert_eq!(stages, ["plan", "implement", "implement", "review"]);
+    assert_eq!(
+        stages,
+        [
+            "plan",
+            "implement",
+            "implement",
+            "review-task",
+            "review-quality"
+        ]
+    );
     assert!(!exec.prompts[1].1.contains("test_totals"));
     assert!(
         exec.prompts[2]
@@ -416,7 +479,7 @@ fn a_check_that_keeps_failing_stops_and_can_be_retried() {
     );
 
     state.history.pop();
-    state.next = 1;
+    state.next = 2;
     store.save(&state).unwrap();
     drop(claim);
     let (mut state, _claim) = store.take(&state.id).unwrap();
@@ -430,11 +493,136 @@ fn a_check_that_keeps_failing_stops_and_can_be_retried() {
         exec.prompts
             .iter()
             .rev()
-            .nth(1)
+            .nth(2)
             .unwrap()
             .1
             .contains("test_totals")
     );
-    assert_eq!(state.waiting_on(&pipeline).unwrap().name, "review");
+    assert_eq!(state.waiting_on(&pipeline).unwrap().name, "review-quality");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn one_implementer_plans_and_builds_and_reviewers_start_clean() {
+    let (root, pipeline, store, (mut state, _claim)) = generic("team");
+    let mut exec = Fake {
+        hires: true,
+        ..Fake::default()
+    };
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    assert!(exec.lead[0].contains("- ana: Rust"));
+    assert_eq!(
+        state.gate(&pipeline).as_deref(),
+        Some("Approve the new employee ana")
+    );
+    pipelines::reject(&mut state, &pipeline, Some("use the one we have")).unwrap();
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    assert!(exec.lead[1].contains("use the one we have"));
+    assert!(!exec.prompts[0].1.contains("use the one we have"));
+    assert_eq!(state.gate(&pipeline).as_deref(), Some("Approve the plan"));
+    pipelines::approve(&mut state).unwrap();
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    let call = |stage: &str, employee: Option<&str>, resume: Option<&str>| {
+        (
+            stage.to_string(),
+            employee.map(str::to_string),
+            resume.map(str::to_string),
+        )
+    };
+    assert_eq!(
+        exec.calls,
+        [
+            call("plan", Some("ana"), None),
+            call("implement", Some("ana"), Some("s1")),
+            call("review-task", None, None),
+            call("review-quality", None, None),
+        ]
+    );
+    let quality = &exec.prompts[3].1;
+    for hidden in ["fix bug", "plan output", "review-task report"] {
+        assert!(!quality.contains(hidden), "{hidden}");
+    }
+    assert!(exec.prompts[2].1.contains("fix bug"));
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn findings_of_any_reviewer_go_back_and_both_review_again() {
+    let (root, pipeline, store, (mut state, _claim)) = generic("findings");
+    let mut exec = Fake {
+        verdicts: vec!["Verdict: pass", "**Verdict: fix**"],
+        ..Fake::default()
+    };
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    pipelines::approve(&mut state).unwrap();
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    let stages: Vec<&str> = exec.prompts.iter().map(|p| p.0.as_str()).collect();
+    assert_eq!(
+        stages[3..],
+        [
+            "review-quality",
+            "implement",
+            "review-task",
+            "review-quality"
+        ]
+    );
+    assert!(exec.prompts[4].1.contains("review-quality report #4"));
+    assert_eq!(exec.calls[4].2.as_deref(), Some("s2"));
+    assert!(exec.calls[5..].iter().all(|call| call.2.is_none()));
+    assert_eq!(
+        state.gate(&pipeline).as_deref(),
+        Some("Approve the result before it is committed and delivered")
+    );
+    assert_eq!(state.findings, None);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn reviews_that_never_agree_are_left_to_the_person() {
+    let (root, pipeline, store, (mut state, _claim)) = generic("no-agreement");
+    let mut exec = Fake {
+        verdicts: vec![
+            "Verdict: fix",
+            "Verdict: pass",
+            "Verdict: fix",
+            "Verdict: pass",
+            "Verdict: fix",
+            "I am not sure",
+        ],
+        ..Fake::default()
+    };
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    pipelines::approve(&mut state).unwrap();
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    assert_eq!(state.status, Status::Waiting);
+    let gate = state.gate(&pipeline).unwrap();
+    assert!(
+        gate.ends_with("(review-task still asks for changes; review-quality gave no verdict)"),
+        "{gate}"
+    );
+    assert_eq!(exec.prompts.len(), 10);
+    pipelines::approve(&mut state).unwrap();
+    assert_eq!(state.gate(&pipeline), None);
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    assert_eq!(state.status, Status::Done);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_branch_with_a_pull_request_gets_a_text_for_all_of_it() {
+    let (root, pipeline, store, (mut state, _claim)) = generic("branch");
+    let mut exec = Fake {
+        delivered_before: vec!["feat: add tips", "fix: round"],
+        ..Fake::default()
+    };
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    pipelines::approve(&mut state).unwrap();
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    let prompt = &exec.prompts[1].1;
+    assert!(prompt.contains("<whole-branch>"));
+    assert!(prompt.contains("feat: add tips\n\n---\nfix: round"));
+    pipelines::approve(&mut state).unwrap();
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    assert_eq!(exec.delivered[0]["pr_title"], "");
     fs::remove_dir_all(&root).unwrap();
 }

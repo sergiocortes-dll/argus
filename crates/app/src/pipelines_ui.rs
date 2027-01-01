@@ -82,8 +82,8 @@ impl App {
             return self.show_screen(Screen::Run(state.id.clone()));
         }
         let mut panel = Panel::new("Pipeline", "");
-        if let Some(stage) = state.waiting_on(pipeline) {
-            let gate = stage.gate.clone().unwrap_or_default();
+        if state.waiting_on(pipeline).is_some() {
+            let gate = state.gate(pipeline).unwrap_or_default();
             panel.entries.push(entry(
                 format!(" ✓ approve: {gate}"),
                 Pick::PipelineApprove(state.id.clone()),

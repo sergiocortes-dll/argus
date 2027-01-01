@@ -73,17 +73,20 @@ impl Http {
         read(response)
     }
 
-    pub fn post_json(
+    pub fn send_json(
         &self,
+        method: &str,
         url: &str,
         auth: &Auth<'_>,
         headers: &[(&str, &str)],
         body: &serde_json::Value,
     ) -> Result<Response> {
-        let mut request = self
-            .agent
-            .post(url)
-            .header("Content-Type", "application/json");
+        let request = match method {
+            "PATCH" => self.agent.patch(url),
+            "PUT" => self.agent.put(url),
+            _ => self.agent.post(url),
+        };
+        let mut request = request.header("Content-Type", "application/json");
         if let Some(value) = authorization(auth) {
             request = request.header("Authorization", &value);
         }

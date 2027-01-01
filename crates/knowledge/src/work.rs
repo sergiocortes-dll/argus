@@ -315,6 +315,15 @@ fn result(state: &State, work: &Work, stages: &[&str]) -> String {
     if let Some(checks) = state.vars.get("checks") {
         let _ = writeln!(out, "- Checks: {checks}");
     }
+    let by = |stage: &&str| {
+        let mut made = state.history.iter().rev().filter(|r| r.stage == *stage);
+        let employee = made.next()?.employee.as_ref()?;
+        Some(format!("{stage} by {employee}"))
+    };
+    let team: Vec<String> = stages.iter().filter_map(by).collect();
+    if !team.is_empty() {
+        let _ = writeln!(out, "- Team: {}", team.join(", "));
+    }
     if !work.files.is_empty() {
         out.push_str("\n## Files\n\n");
         for file in &work.files {
@@ -329,7 +338,7 @@ fn result(state: &State, work: &Work, stages: &[&str]) -> String {
         };
         if text != reply && !text.is_empty() {
             let _ = write!(out, "\n## What changed\n\n{text}\n");
-        } else if *stage != "plan" && split(reply).is_empty() {
+        } else if !matches!(*stage, "plan" | "lead") && split(reply).is_empty() {
             let _ = write!(out, "\n## {stage}\n\n{reply}\n");
         }
     }
