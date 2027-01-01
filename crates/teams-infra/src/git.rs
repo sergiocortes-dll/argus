@@ -47,6 +47,17 @@ impl GitCli {
         Ok(text)
     }
 
+    // Takes the commits other people pushed to the branch.
+    pub fn catch_up(&self, dir: &Path) -> Result<()> {
+        let branch = self.current_branch(dir)?;
+        self.fetch(dir)?;
+        let remote = format!("origin/{branch}");
+        if self.has_ref(dir, &format!("refs/remotes/{remote}")) {
+            self.run(Some(dir), ["merge", "--ff-only", "--quiet", &remote])?;
+        }
+        Ok(())
+    }
+
     fn ahead_of(&self, dir: &Path, base: &Branch) -> String {
         let remote = format!("origin/{base}");
         if self.has_ref(dir, &format!("refs/remotes/{remote}")) {

@@ -30,6 +30,8 @@ pub(crate) struct Card {
     pub status: Status,
     pub detail: String,
     pub at: Option<u64>,
+    // How its pull request is, while Argus watches it.
+    pub pull: Option<crate::watch::Phase>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -208,7 +210,17 @@ fn card(state: &State, pipeline: Option<&Pipeline>) -> Card {
         status: state.status,
         detail: detail.lines().next().unwrap_or_default().to_owned(),
         at: state.history.last().map(|record| record.at),
+        pull: None,
     }
+}
+
+fn watched(mut card: Card, watches: &[crate::watch::Watch]) -> Card {
+    let found = watches.iter().find(|watch| watch.run == card.id);
+    if let Some(watch) = found.filter(|_| card.status == Status::Done) {
+        card.pull = Some(watch.phase);
+        card.detail = format!("PR #{} · {}", watch.number(), watch.note);
+    }
+    card
 }
 
 fn marks(state: &State, pipeline: &Pipeline) -> Vec<(String, Mark)> {
@@ -436,7 +448,7 @@ fn detail(root: &Path, id: &str) -> Result<Detail> {
         .or_else(|| tabs.last().map(|tab| tab.name.clone()))
         .unwrap_or_default();
     Ok(Detail {
-        card: card(&state, Some(&pipeline)),
+        card: watched(card(&state, Some(&pipeline)), &crate::watch::list(root)),
         history: state.history.len(),
         stages: marks(&state, &pipeline),
         gate: state.gate(&pipeline),
@@ -837,11 +849,13 @@ pub(crate) fn load(source: &Source, screen: Screen, known: Option<(Card, usize)>
     let root = &source.root;
     let (found, _) = pipelines::discover(root);
     let mut fresh = true;
+    let watches = crate::watch::list(root);
     let cards = pipelines::RunStore::new(root)
         .list()
         .iter()
         .map(|state| {
             let card = card(state, found.iter().find(|p| p.name == state.pipeline));
+            let card = watched(card, &watches);
             if known == Some((card.clone(), state.history.len())) {
                 fresh = false;
             }

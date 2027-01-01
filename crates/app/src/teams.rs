@@ -277,6 +277,7 @@ impl App {
             Pick::PipelineWatch(id) => return self.follow(Target::Pipeline(id)),
             Pick::PipelineApprove(id) => return self.approve_pipeline(&id, None),
             Pick::PipelineReject(id) => return self.ask_pipeline_feedback(&id),
+            Pick::PullWatch(id, on) => return self.watch_pull(&id, on),
             Pick::PipelineReview(id) => return self.review_pipeline(&id),
             Pick::PipelineRetry(id) => return self.retry_pipeline(&id),
             Pick::Page(screen) => {

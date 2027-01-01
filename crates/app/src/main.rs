@@ -44,13 +44,14 @@ mod split;
 mod teams;
 mod trace;
 mod view;
+mod watch;
 mod work_ui;
 mod workspace;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use config::Settings;
@@ -66,7 +67,7 @@ use winit::application::ApplicationHandler;
 use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as WinitKey, NamedKey as WinitNamedKey, PhysicalKey, SmolStr};
-use winit::window::{Window, WindowId};
+use winit::window::{UserAttentionType, Window, WindowId};
 
 #[derive(Debug)]
 enum AppEvent {
@@ -75,6 +76,7 @@ enum AppEvent {
     Job(u64, remotes::Job),
     Agent(u64, agent_ui::AgentMsg),
     Follow(u64, follow::FollowMsg),
+    Watched(Vec<(teams_domain::TeamName, watch::Watch)>),
     Factory(teams_domain::TeamName, Box<pages::Loaded>),
 }
 
@@ -733,6 +735,17 @@ impl App {
         }
     }
 
+    fn pulls_changed(&mut self, news: &[(teams_domain::TeamName, watch::Watch)]) {
+        for (team, watch) in news {
+            log::info!("{team}: {}: {}", watch.url, watch.note);
+        }
+        if let Some(window) = self.window.as_ref().filter(|window| !window.has_focus()) {
+            window.request_user_attention(Some(UserAttentionType::Informational));
+        }
+        self.refresh_factory();
+        self.pacer.mark_dirty();
+    }
+
     fn update_title(&self) {
         if self.on_page() {
             if let Some(window) = &self.window {
@@ -1172,6 +1185,7 @@ impl ApplicationHandler<AppEvent> for App {
                 self.reload_config();
                 self.reload_teams();
             }
+            AppEvent::Watched(news) => self.pulls_changed(&news),
             AppEvent::Job(id, job) => self.job_done(id, job),
             AppEvent::Agent(id, message) => self.agent_message(id, message),
             AppEvent::Follow(id, message) => self.follow_message(id, message),
@@ -1299,6 +1313,30 @@ fn configure_vulkan_loader(drivers: Option<&str>) {
 }
 
 // A parent with CREATE_NEW_PROCESS_GROUP leaves Ctrl+C ignored for the shell.
+fn watch_pulls(env: teams::Env, proxy: EventLoopProxy<AppEvent>) {
+    let look = move || {
+        std::thread::sleep(Duration::from_secs(5));
+        loop {
+            match cli::load_settings(&env) {
+                Ok(settings) => {
+                    let news = watch::every_team(&env, &settings);
+                    if !news.is_empty() && proxy.send_event(AppEvent::Watched(news)).is_err() {
+                        return;
+                    }
+                }
+                Err(error) => log::warn!("config: {error:#}; not looking at pull requests"),
+            }
+            std::thread::sleep(watch::EVERY);
+        }
+    };
+    let started = std::thread::Builder::new()
+        .name("argus-watch".into())
+        .spawn(look);
+    if let Err(error) = started {
+        log::error!("cannot look at the pull requests: {error}");
+    }
+}
+
 #[cfg(windows)]
 #[allow(unsafe_code)]
 fn enable_ctrl_c() {
@@ -1399,6 +1437,13 @@ fn main() -> Result<()> {
         app.factory.screen = factory::Screen::Home;
     }
     diag::checkpoint("teams");
+    if let Some(env) = app
+        .team_env
+        .clone()
+        .filter(|_| !args.bench && args.script.is_none())
+    {
+        watch_pulls(env, app.proxy.clone());
+    }
     event_loop.run_app(&mut app)?;
     if let Some(script) = &app.script {
         script.result()?;

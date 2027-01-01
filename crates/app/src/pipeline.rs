@@ -258,6 +258,11 @@ impl Executor for Exec<'_> {
             .unwrap_or_default()
     }
 
+    fn changed(&self, cwd: &Path) -> bool {
+        let files = teams_infra::GitCli.changed_files(cwd);
+        files.map_or(true, |files| !files.is_empty())
+    }
+
     fn branch_commits(&self, cwd: &Path) -> Vec<String> {
         crate::library::branch_commits(&self.env.home, self.team, self.root, cwd)
             .unwrap_or_default()
@@ -374,13 +379,48 @@ pub(crate) fn review_feedback(comments: &[teams_application::ReviewComment]) -> 
                 _ => String::new(),
             };
             format!(
-                "- {}{at}: {}",
+                "[{}] {}{at}: {}",
+                c.id,
                 c.author,
                 c.body.trim().replace('\n', "\n  ")
             )
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+pub(crate) fn handled(
+    store: &teams_infra::FsTeamStore,
+    team: &teams_domain::TeamName,
+    state: &State,
+    repo: &str,
+    number: &str,
+) -> Vec<String> {
+    let mut handled = ids(state, HANDLED);
+    handled.extend(reviewed(store, team, repo, number));
+    handled
+}
+
+pub(crate) fn reopen(
+    state: &mut State,
+    pipeline: &Pipeline,
+    comments: &[teams_application::ReviewComment],
+    failed: &[teams_application::Check],
+    unattended: bool,
+) -> Result<String> {
+    let mut items = review_feedback(comments);
+    for (number, check) in failed.iter().enumerate() {
+        items.push_str(&format!(
+            "\n[check-{}] The check {:?} of the pull request failed. The end of its output:\n{}\n",
+            number + 1,
+            check.name,
+            check.output.trim()
+        ));
+    }
+    let target = pipelines::reopen(state, pipeline, &items, unattended)?;
+    let pending: Vec<&str> = comments.iter().map(|c| c.id.as_str()).collect();
+    state.vars.insert(PENDING.into(), pending.join(" "));
+    Ok(target)
 }
 
 pub(crate) fn reopen_with_review(
@@ -394,18 +434,14 @@ pub(crate) fn reopen_with_review(
     let number = teams_application::pull_request_number(url)
         .with_context(|| format!("cannot read the pull request number from {url}"))?;
     let store = teams_infra::FsTeamStore::open(&env.home)?;
-    let mut handled = ids(state, HANDLED);
-    handled.extend(reviewed(&store, team, repo, number));
+    let handled = handled(&store, team, state, repo, number);
     let mut comments =
         teams_application::fetch_review(&store, &env.secrets, &env.hosts, team, repo, number)?;
     comments.retain(|c| !handled.contains(&c.id));
     if comments.is_empty() {
         return Ok(None);
     }
-    let feedback = format!("Review comments on {url}:\n{}", review_feedback(&comments));
-    let target = pipelines::reopen(state, pipeline, &feedback)?;
-    let pending: Vec<&str> = comments.iter().map(|c| c.id.as_str()).collect();
-    state.vars.insert(PENDING.into(), pending.join(" "));
+    let target = reopen(state, pipeline, &comments, &[], false)?;
     Ok(Some((comments.len(), target)))
 }
 
@@ -482,23 +518,24 @@ pub(crate) fn answer_review(
     if !pipeline.reply_on_review {
         return Ok(0);
     }
-    let mut comments =
-        teams_application::fetch_review(&store, &env.secrets, &env.hosts, team, &repo, &number)?;
-    comments.retain(|c| pending.contains(&c.id));
-    let body = format!(
-        "Addressed in the latest push (Argus pipeline run {}).",
-        state.id
-    );
-    teams_application::reply_review(
-        &store,
-        &env.secrets,
-        &env.hosts,
-        team,
-        &repo,
-        &number,
-        &comments,
-        &body,
-    )
+    let pull = teams_application::watch(&store, &env.secrets, &env.hosts, team, &repo, &number)?;
+    let replies = pipelines::replies(state);
+    let mut sent = 0;
+    for comment in pull.comments()? {
+        if !pending.contains(&comment.id) {
+            continue;
+        }
+        let reply = replies.iter().find(|reply| reply.id == comment.id);
+        let text = match reply {
+            // The person decided about this one, so the answer is theirs.
+            Some(reply) if reply.kind == pipelines::Answer::Question => continue,
+            Some(reply) if !reply.text.is_empty() => reply.text.as_str(),
+            _ => "Addressed in the latest push.",
+        };
+        pull.reply(&comment, text)?;
+        sent += 1;
+    }
+    Ok(sent)
 }
 
 fn delivers(pipeline: &Pipeline, state: &State) -> bool {
@@ -563,6 +600,12 @@ pub(crate) fn drive(
         Ok(0) => {}
         Ok(n) => println!("replied to {n} review comment(s) on the pull request"),
         Err(error) => println!("could not reply on the pull request: {error:#}"),
+    }
+    if state.status == Status::Done
+        && pipeline.watch
+        && let Err(error) = crate::watch::delivered(exec.root, state)
+    {
+        println!("could not watch the pull request: {error:#}");
     }
     document(exec, &team, pipeline, state);
     runs.save(state)

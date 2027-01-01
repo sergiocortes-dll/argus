@@ -18,6 +18,8 @@ struct Fake {
     calls: Vec<(String, Option<String>, Option<String>)>,
     verdicts: Vec<&'static str>,
     delivered_before: Vec<&'static str>,
+    replies: Vec<&'static str>,
+    untouched: bool,
 }
 
 impl Executor for Fake {
@@ -30,6 +32,10 @@ impl Executor for Fake {
             .iter()
             .map(|c| c.to_string())
             .collect()
+    }
+
+    fn changed(&self, _: &Path) -> bool {
+        !self.untouched
     }
 
     fn employees(&self) -> String {
@@ -82,10 +88,14 @@ impl Executor for Fake {
             Some(limit) if self.prompts.len() > limit => "",
             _ => "\n\nAdds login",
         };
+        let replies = match prompt.contains("<replies>") && !self.replies.is_empty() {
+            true => format!("\n<replies>\n{}\n</replies>", self.replies.remove(0)),
+            false => String::new(),
+        };
         StepResult {
             ok: self.fail != Some(stage.name.as_str()),
             output: format!(
-                "{} output #{}\n<pull-request>\nTitle: Add the login #{}{text}\n</pull-request>",
+                "{} output #{}\n<pull-request>\nTitle: Add the login #{}{text}\n</pull-request>{replies}",
                 stage.name,
                 self.prompts.len(),
                 self.prompts.len()
@@ -203,12 +213,12 @@ fn tekus_template_runs_with_gates_feedback_and_saves() {
     assert_eq!(store.list().len(), 1);
     assert!(pipelines::approve(&mut state).is_err());
 
-    assert!(pipelines::reopen(&mut state, &pipeline, "  ").is_err());
+    assert!(pipelines::reopen(&mut state, &pipeline, "  ", false).is_err());
     assert_eq!(
-        pipelines::reopen(&mut state, &pipeline, "- ana: rename x").unwrap(),
+        pipelines::reopen(&mut state, &pipeline, "[5] ana: rename x", false).unwrap(),
         "implement"
     );
-    assert!(pipelines::reopen(&mut state, &pipeline, "again").is_err());
+    assert!(pipelines::reopen(&mut state, &pipeline, "again", false).is_err());
     pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
     let last = exec
         .prompts
@@ -216,7 +226,7 @@ fn tekus_template_runs_with_gates_feedback_and_saves() {
         .rev()
         .find(|p| p.0 == "implement")
         .unwrap();
-    assert!(last.1.contains("- ana: rename x"));
+    assert!(last.1.contains("[5] ana: rename x"));
     assert_eq!(state.waiting_on(&pipeline).unwrap().name, "review-quality");
     fs::remove_dir_all(&root).unwrap();
 }
@@ -624,5 +634,81 @@ fn a_branch_with_a_pull_request_gets_a_text_for_all_of_it() {
     pipelines::approve(&mut state).unwrap();
     pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
     assert_eq!(exec.delivered[0]["pr_title"], "");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn comments_are_answered_and_delivered_without_a_person() {
+    let (root, pipeline, store, (mut state, _claim)) = generic("attend");
+    let mut exec = Fake {
+        verdicts: vec![
+            "Verdict: pass",
+            "Verdict: pass",
+            "Verdict: fix",
+            "Verdict: pass",
+        ],
+        replies: vec!["5: fixed: renamed", "5: fixed: renamed it everywhere"],
+        ..Fake::default()
+    };
+    for _ in 0..2 {
+        pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+        pipelines::approve(&mut state).unwrap();
+    }
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    assert_eq!((state.status, exec.delivered.len()), (Status::Done, 1));
+    let before = exec.prompts.len();
+    pipelines::reopen(&mut state, &pipeline, "[5] ana: rename x", true).unwrap();
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    assert_eq!((state.status, exec.delivered.len()), (Status::Done, 2));
+    assert!(state.comments.is_none() && !state.unattended);
+    let prompts = &exec.prompts[before..];
+    let stages: Vec<&str> = prompts.iter().map(|p| p.0.as_str()).collect();
+    let round = ["implement", "review-task", "review-quality"];
+    assert_eq!(stages, [round, round].concat());
+    assert!(prompts[0].1.contains("[5] ana: rename x"));
+    assert!(prompts[1].1.contains("rename x") && prompts[1].1.contains("5: fixed: renamed"));
+    assert!(!prompts[2].1.contains("rename x"));
+    assert_eq!(pipelines::replies(&state)[0].text, "renamed it everywhere");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_question_waits_for_the_person_and_a_refusal_changes_nothing() {
+    let (root, pipeline, store, (mut state, _claim)) = generic("question");
+    let mut exec = Fake {
+        replies: vec![
+            "5: question: also add roles?",
+            "5: declined: roles are not part of this",
+            "6: question: and teams?",
+            "6: question: and teams?",
+        ],
+        ..Fake::default()
+    };
+    for _ in 0..2 {
+        pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+        pipelines::approve(&mut state).unwrap();
+    }
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    pipelines::reopen(&mut state, &pipeline, "[5] ana: add roles", true).unwrap();
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    assert!(
+        state
+            .gate(&pipeline)
+            .unwrap()
+            .contains("only you can decide")
+    );
+    assert_eq!(state.waiting_on(&pipeline).unwrap().name, "implement");
+    pipelines::reject(&mut state, &pipeline, Some("no roles")).unwrap();
+    exec.untouched = true;
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    assert_eq!((state.status, exec.delivered.len()), (Status::Done, 1));
+    assert!(exec.prompts.last().unwrap().1.contains("no roles"));
+
+    pipelines::reopen(&mut state, &pipeline, "[6] ana: add teams", true).unwrap();
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    pipelines::approve(&mut state).unwrap();
+    exec.untouched = false;
+    pipelines::advance(&store, &pipeline, &mut state, &mut exec).unwrap();
+    assert_eq!((state.status, exec.delivered.len()), (Status::Done, 2));
     fs::remove_dir_all(&root).unwrap();
 }

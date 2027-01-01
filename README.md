@@ -111,6 +111,8 @@ Tell Argus how to check a repository and it checks the work of the agents before
 
 A lead chooses who does the work: one implementer plans and builds it, and two reviewers who do not see each other's report look at the result. Large work starts with a tasker, who asks you what is missing and splits it among repositories. You approve every new employee. See [The team](docs/team.md).
 
+After the delivery, Argus watches the pull request: the team fixes and answers its comments and failed checks, and you are told when it is ready to merge. See [Pull requests](docs/pull-requests.md).
+
 Every piece of work leaves its spec, plan, tasks, decisions and result in `docs/`, joined to its commits, pull request and files. You follow that route in the app, and agents search it before they plan: see [Documents](docs/documents.md).
 
 The settings, with their defaults, are in [`config.example.toml`](config.example.toml).

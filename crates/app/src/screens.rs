@@ -12,6 +12,7 @@ use crate::route;
 use crate::sections;
 use crate::shortcuts::Action;
 use crate::view::{self, Metrics};
+use crate::watch::Phase;
 use crate::{App, FrameData};
 
 const SIDEBAR: f32 = 176.0;
@@ -52,6 +53,15 @@ fn status_look(status: Status) -> (&'static str, [u8; 3]) {
         Status::Done => ("done", GOOD),
         Status::Failed => ("failed", BAD),
         Status::Rejected => ("rejected", MUTED),
+    }
+}
+
+fn look_of(card: &Card) -> (&'static str, [u8; 3]) {
+    match card.pull {
+        Some(Phase::Looking | Phase::Working) => ("watching", ACCENT),
+        Some(Phase::Ready) => ("ready to merge", GOOD),
+        Some(Phase::Stuck) => ("needs you", WARN),
+        Some(Phase::Ended) | None => status_look(card.status),
     }
 }
 
@@ -205,7 +215,7 @@ pub(crate) fn run_card(c: &mut Page<'_>, card: &Card, (x, y, w): (f32, f32, f32)
     let hot = c.hit(area, hit);
     let border = if hot { ACCENT } else { BORDER };
     c.card(area, if hot { RAISED } else { SURFACE }, border);
-    let (word, color) = status_look(card.status);
+    let (word, color) = look_of(card);
     let pad = 16.0 * u;
     let small = c.ink(MUTED, 0.86, false);
     let strong = c.ink(TEXT, 1.0, true);
@@ -311,9 +321,10 @@ fn home(
         c.line(x, y, width, text, small);
         return y + c.line_height(small);
     }
+    let pull = |card: &&Card| card.pull.is_some_and(|phase| phase != Phase::Ended);
     let finished = factory.cards.iter();
-    let finished = finished.filter(|card| !waiting(card) && !running(card));
-    let sections: [(&str, Vec<&Card>); 3] = [
+    let finished = finished.filter(|card| !waiting(card) && !running(card) && !pull(card));
+    let sections: [(&str, Vec<&Card>); 4] = [
         (
             "Waiting for you",
             factory.cards.iter().filter(waiting).collect(),
@@ -322,6 +333,7 @@ fn home(
             "In progress",
             factory.cards.iter().filter(running).collect(),
         ),
+        ("Pull requests", factory.cards.iter().filter(pull).collect()),
         ("Recent", finished.take(RECENT).collect()),
     ];
     for (name, cards) in sections.iter().filter(|(_, cards)| !cards.is_empty()) {
@@ -393,6 +405,14 @@ fn run_buttons(detail: &Detail) -> Vec<(&'static str, bool, Hit)> {
         Status::Done if detail.url.is_some() => {
             let review = Hit::Pick(Pick::PipelineReview(id));
             buttons.push(("Resolve review comments", true, review));
+            let id = detail.card.id.clone();
+            let watched = detail.card.pull.is_some_and(|phase| phase != Phase::Ended);
+            let name = if watched {
+                "Stop watching"
+            } else {
+                "Watch it for me"
+            };
+            buttons.push((name, false, Hit::Pick(Pick::PullWatch(id, !watched))));
         }
         Status::Done | Status::Rejected => {}
     }
@@ -584,7 +604,7 @@ fn run_header(
     }];
     let size = (c.body * 1.2).round();
     y += c.paragraph(x, y, width.min(COLUMN * u), size, title) + 6.0 * u;
-    let (word, color) = status_look(detail.card.status);
+    let (word, color) = look_of(&detail.card);
     let status = c.ink(color, 0.93, true);
     let w = c.line(x, y, width, word, status);
     let mut about = format!("{} · {}", detail.card.pipeline, detail.card.id);

@@ -14,9 +14,9 @@ use teams_infra::{FsTeamStore, GitCli};
 
 use crate::teams::Env;
 
-pub(crate) const COMMANDS: [&str; 13] = [
+pub(crate) const COMMANDS: [&str; 14] = [
     "team", "repo", "task", "worktree", "git", "agent", "runs", "action", "pipeline", "mcp",
-    "check", "docs", "tasker",
+    "check", "docs", "tasker", "pr",
 ];
 const TOKEN_VAR: &str = "ARGUS_GIT_TOKEN";
 const AGENT_KEY_VAR: &str = "ARGUS_AGENT_KEY";
@@ -51,6 +51,7 @@ pub(crate) const USAGE: &str = "usage:
   argus git login [--workspace <owner>] | status | disconnect | connect <github|bitbucket> <workspace> [--user <email>] [--branch <base>]
   argus git issue <repo> <number> | review <repo> <pr> | deliver <worktree> --title <title> [--body <text>]
   argus agent key <profile> | forget <profile> | run <instruction...> [--cwd <dir>]
+  argus pr list | add <run> | stop <run> | watch [--once]
   argus agent list | show <employee> | adopt <employee>
   argus runs list | show <id>
   argus action list | run <name> [input=value...]
@@ -73,12 +74,9 @@ fn one_line(text: &str) -> String {
     }
 }
 
-fn load_settings() -> Result<crate::config::Settings> {
-    Ok(crate::config::path()
-        .map(|path| crate::config::load(&path))
-        .transpose()
-        .map_err(anyhow::Error::msg)?
-        .unwrap_or_default())
+// From the home of the teams, so a UI script never picks the agents of the person.
+pub(crate) fn load_settings(env: &Env) -> Result<crate::config::Settings> {
+    crate::config::load(&env.home.join("config.toml")).map_err(anyhow::Error::msg)
 }
 
 fn pipeline_args(words: &[&str]) -> Result<(BTreeMap<String, String>, String)> {
@@ -160,6 +158,7 @@ struct Parsed<'a> {
     force: bool,
     reuse: bool,
     read_only: bool,
+    once: bool,
 }
 
 fn parse(args: &[String]) -> Result<Parsed<'_>> {
@@ -169,6 +168,7 @@ fn parse(args: &[String]) -> Result<Parsed<'_>> {
         force: false,
         reuse: false,
         read_only: false,
+        once: false,
     };
     let mut it = args.iter().map(String::as_str);
     while let Some(arg) = it.next() {
@@ -181,6 +181,8 @@ fn parse(args: &[String]) -> Result<Parsed<'_>> {
             parsed.force = true;
         } else if arg == "--reuse" {
             parsed.reuse = true;
+        } else if arg == "--once" {
+            parsed.once = true;
         } else if arg == "--read-only" {
             parsed.read_only = true;
         } else if VALUED.contains(&arg) {
@@ -377,7 +379,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                 cwd.canonicalize()
                     .with_context(|| format!("{} is not a folder", cwd.display()))?,
             );
-            let settings = load_settings()?;
+            let settings = load_settings(env)?;
             let key = env
                 .secrets
                 .get(&crate::agent_ui::agent_key_name(
@@ -529,7 +531,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
             state.vars.extend(extra);
             runs.save(&state)?;
             println!("pipeline run {}", state.id);
-            let settings = load_settings()?;
+            let settings = load_settings(env)?;
             let team_name = name.to_string();
             let mut exec = crate::pipeline::Exec {
                 settings: &settings,
@@ -559,7 +561,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
                 }
             }
             runs.save(&state)?;
-            let settings = load_settings()?;
+            let settings = load_settings(env)?;
             let team_name = name.to_string();
             let mut exec = crate::pipeline::Exec {
                 settings: &settings,
@@ -613,10 +615,44 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
             };
             crate::split::start(&job, &state, &parts, spec, &folders)?;
         }
+        ["pr", "list"] => {
+            let root = store.root(&team()?)?.context("team has no root")?;
+            for watch in crate::watch::list(&root) {
+                let phase = format!("{:?}", watch.phase).to_lowercase();
+                println!("{}  {phase:<8}  {}  {}", watch.run, watch.url, watch.note);
+            }
+        }
+        ["pr", "add", run] => {
+            let root = store.root(&team()?)?.context("team has no root")?;
+            let state = pipelines::RunStore::new(&root).load(run)?;
+            let watch = crate::watch::add(&root, &state)?;
+            println!(
+                "watching {} while Argus is open, or with argus pr watch",
+                watch.url
+            );
+        }
+        ["pr", "stop", run] => {
+            let root = store.root(&team()?)?.context("team has no root")?;
+            crate::watch::stop(&root, run)?;
+            println!("stopped watching the pull request of {run}");
+        }
+        ["pr", "watch"] => {
+            let name = team()?;
+            let settings = load_settings(env)?;
+            loop {
+                for watch in crate::watch::tick(env, &settings, &name)? {
+                    println!("{}: {}", watch.url, watch.note);
+                }
+                if p.once {
+                    break;
+                }
+                std::thread::sleep(crate::watch::EVERY);
+            }
+        }
         ["tasker", "ask", run, ..] => {
             let name = team()?;
             let root = store.root(&name)?.context("team has no root")?;
-            let settings = load_settings()?;
+            let settings = load_settings(env)?;
             let exec = crate::pipeline::Exec {
                 settings: &settings,
                 env,
@@ -669,7 +705,7 @@ pub(crate) fn run(env: &Env, args: &[String]) -> Result<()> {
             };
             runs.save(&state)?;
             println!("sent {count} review comment(s) back to {target}");
-            let settings = load_settings()?;
+            let settings = load_settings(env)?;
             let team_name = name.to_string();
             let mut exec = crate::pipeline::Exec {
                 settings: &settings,
@@ -1107,6 +1143,7 @@ mod tests {
             inputs: Vec::new(),
             stages: Vec::new(),
             reply_on_review: false,
+            watch: false,
         };
         let mut state = pipelines::State {
             id: "p1".into(),
@@ -1125,6 +1162,9 @@ mod tests {
             sent_back: 0,
             decisions: Vec::new(),
             findings: None,
+            comments: None,
+            unattended: false,
+            questions_seen: false,
             review_rounds: 0,
             ask: None,
             sessions: BTreeMap::new(),
@@ -1143,12 +1183,16 @@ mod tests {
             path: path.map(str::to_string),
             line,
             body: body.into(),
+            member: true,
         };
         let text = crate::pipeline::review_feedback(&[
             comment(Some("src/a.rs"), Some(4), "rename\nthis"),
             comment(None, None, "add tests"),
         ]);
-        assert_eq!(text, "- ana (src/a.rs:4): rename\n  this\n- ana: add tests");
+        assert_eq!(
+            text,
+            "[inline-1] ana (src/a.rs:4): rename\n  this\n[inline-1] ana: add tests"
+        );
     }
 
     #[test]

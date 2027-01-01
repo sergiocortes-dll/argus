@@ -267,6 +267,23 @@ impl App {
         }
     }
 
+    pub(crate) fn watch_pull(&mut self, id: &str, on: bool) {
+        let done = self.pipeline_team().and_then(|(root, _)| {
+            let changed = match on {
+                true => pipelines::RunStore::new(&root)
+                    .load(id)
+                    .and_then(|state| crate::watch::add(&root, &state).map(drop)),
+                false => crate::watch::stop(&root, id),
+            };
+            changed.map_err(|error| format!("{error:#}"))
+        });
+        if let Err(error) = done {
+            self.panel_error(error);
+        }
+        self.refresh_factory();
+        self.pacer.mark_dirty();
+    }
+
     pub(crate) fn review_pipeline(&mut self, id: &str) {
         let (root, team) = match self.pipeline_team() {
             Ok(found) => found,

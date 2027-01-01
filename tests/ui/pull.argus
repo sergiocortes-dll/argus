@@ -1,0 +1,65 @@
+# A comment on a delivered pull request is fixed, reviewed, delivered and answered without a person.
+wait-for PS C:\
+cli team new acme
+type cd '{home}'; New-Item -ItemType Directory src | Out-Null; git -C src init -q -b main; Set-Content src/tip.py 'x = 1'; git -C src add -A; git -C src -c user.name=t -c user.email=t@example.com commit -q -m first
+key enter
+wait-blocks 1
+fake-provider src=target/ui/pull/home/src
+fake-llm tests/ui/pull.json
+key ctrl+shift+k
+type connect
+key enter
+type bit
+key enter
+type acme
+key enter
+type me@acme.dev
+key enter
+clipboard secret-token
+key ctrl+shift+v
+key enter
+wait-for src  main
+key enter
+wait-for Added src on main
+key escape
+cli task new TIP-1 Add the tip --type fix
+cli worktree new TIP-1 src
+cli pipeline init generic
+type $g = '{home}/teams/acme/pipelines/generic.toml'; $t = (Get-Content $g -Raw) -replace '(?s)action = "deliver".*', 'action = "send"'; Set-Content $g $t
+key enter
+wait-blocks 2
+type Set-Content '{home}/teams/acme/actions/send.toml' "description = 'Sends it'`nrun = 'send.ps1'"; Set-Content '{home}/teams/acme/actions/send.ps1' 'Add-Content $env:ARGUS_OUTPUT "pr_url=https://bitbucket.org/acme/src/pull-requests/1"; Add-Content $env:ARGUS_OUTPUT "pr_repo=src"; "sent"'
+key enter
+wait-blocks 3
+cli pipeline start generic workdir=TIP-1 -- The tip is missing
+key ctrl+shift+h
+wait-for The tip is missing
+click-text The tip is missing
+wait-for Approve the plan
+click-text Approve
+wait-for Approve the result
+click-text Approve
+wait-for Stop watching
+expect Waiting for comments and checks
+cli pr watch --once
+wait-for it is yours to merge
+shot ready
+fake-comment Call it tip, please
+cli pr watch --once
+wait-for 1 new comment
+cli pr watch --once
+wait-for Answered; waiting for its checks
+expect-comment the tip is now called tip
+cli pr watch --once
+wait-for it is yours to merge
+click-text ‹ Home
+wait-for Pull requests
+expect PR #1
+expect ready to merge
+shot home
+click-text The tip is missing
+wait-for Stop watching
+click-text Stop watching
+wait-for You stopped watching it
+expect Watch it for me
+shot stopped

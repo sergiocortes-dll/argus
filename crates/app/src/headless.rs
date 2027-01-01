@@ -195,7 +195,7 @@ pub(crate) fn instruct(
         }
         None => {
             let provider: std::sync::Arc<dyn llm::LlmProvider> =
-                match std::env::var_os("ARGUS_SCRIPTED_LLM") {
+                match crate::fake_llm::for_commands() {
                     Some(path) => {
                         std::sync::Arc::new(crate::fake_llm::Scripted::load(Path::new(&path))?)
                     }

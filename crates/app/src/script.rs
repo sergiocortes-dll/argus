@@ -44,6 +44,8 @@ enum Step {
     Cli(String),
     FakeProvider(String),
     FakeLlm(String),
+    FakeComment(String),
+    ExpectComment(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -65,6 +67,7 @@ pub(crate) struct Script {
     block: Option<Block>,
     out: PathBuf,
     pub(crate) opened: Vec<String>,
+    provider: Option<crate::fake_provider::Fake>,
     pub(crate) failure: Option<String>,
     done: bool,
 }
@@ -80,6 +83,7 @@ impl Script {
             block: None,
             out,
             opened: Vec::new(),
+            provider: None,
             failure: None,
             done: false,
         })
@@ -171,6 +175,8 @@ fn parse_step(cmd: &str, arg: &str) -> Result<Step> {
         "cli" => Step::Cli(text()?),
         "fake-provider" => Step::FakeProvider(text()?),
         "fake-llm" => Step::FakeLlm(text()?),
+        "fake-comment" => Step::FakeComment(text()?),
+        "expect-comment" => Step::ExpectComment(text()?),
         _ => bail!("unknown command {cmd:?}"),
     })
 }
@@ -486,7 +492,9 @@ impl App {
                 self.relayout();
             }
             Step::FakeLlm(path) => {
-                let scripted = crate::fake_llm::Scripted::load(&std::path::absolute(path)?)?;
+                let path = std::path::absolute(path)?;
+                crate::fake_llm::set_for_commands(&path);
+                let scripted = crate::fake_llm::Scripted::load(&path)?;
                 self.fake_llm = Some(std::sync::Arc::new(scripted));
             }
             Step::FakeProvider(spec) => {
@@ -496,11 +504,24 @@ impl App {
                     repos.push((name, std::path::absolute(path)?));
                 }
                 let refs: Vec<_> = repos.iter().map(|(n, p)| (*n, p.as_path())).collect();
-                let base = crate::fake_provider::start(&refs)?;
+                let fake = crate::fake_provider::start(&refs)?;
                 let Some(env) = &mut self.team_env else {
                     bail!("teams are unavailable");
                 };
-                env.hosts = teams_infra::HttpHosts::with_urls(&base, &base);
+                env.hosts = teams_infra::HttpHosts::with_urls(&fake.base, &fake.base);
+                if let Some(script) = &mut self.script {
+                    script.provider = Some(fake);
+                }
+            }
+            Step::FakeComment(text) => {
+                let provider = self.script.as_ref().and_then(|s| s.provider.as_ref());
+                provider.context("no fake-provider yet")?.comment(&text);
+            }
+            Step::ExpectComment(text) => {
+                let provider = self.script.as_ref().and_then(|s| s.provider.as_ref());
+                if !provider.context("no fake-provider yet")?.has(&text) {
+                    bail!("no comment of the pull request says {text:?}");
+                }
             }
             Step::ExpectOpened(uri) => {
                 let opened = self.script.as_ref().map(|s| s.opened.clone());

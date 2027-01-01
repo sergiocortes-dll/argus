@@ -199,6 +199,7 @@ impl FakeHosts {
                 path: Some("src/lib.rs".into()),
                 line: Some(3),
                 body: "rename this".into(),
+                member: true,
             }],
             replies: Default::default(),
             text: Default::default(),
@@ -269,6 +270,18 @@ impl RepoHost for FakeHost {
             .unwrap()
             .push((to.id.clone(), body.to_string()));
         Ok(())
+    }
+
+    fn pull_status(&self, _: &str, _: &str) -> Result<crate::PullStatus> {
+        Ok(crate::PullStatus {
+            state: crate::PullState::Open,
+            head: "abc".into(),
+            stamp: String::new(),
+        })
+    }
+
+    fn checks(&self, _: &str, _: &str) -> Result<Vec<crate::Check>> {
+        Ok(Vec::new())
     }
 
     fn pull_request(&self, _repo: &str, _number: &str) -> Result<(String, String)> {

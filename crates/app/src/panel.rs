@@ -48,6 +48,7 @@ pub(crate) enum Pick {
     PipelineApprove(String),
     PipelineReject(String),
     PipelineReview(String),
+    PullWatch(String, bool),
     PipelineRetry(String),
     Work,
     Page(Screen),

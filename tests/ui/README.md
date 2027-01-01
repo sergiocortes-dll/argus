@@ -29,6 +29,7 @@ One command per line; `#` starts a comment line.
 | `type` | `{home}` in the text becomes the script's absolute home (`<out>/home`), and `{cwd}` the folder Argus was started from. |
 | `cli <args>` | Runs `argus <args>` (`team`, `repo`, `task`, `worktree`, `git`, `agent`, `runs`) on the script's teams, kept in `<out>/home` and fresh each run. Arguments split on spaces. |
 | `fake-provider <name>=<path>...` | Serves a local Bitbucket-shaped API listing those repositories, cloned from the given paths. Without it, script mode points the provider APIs at an unreachable address. Script mode keeps credentials in memory, never in the OS keyring. |
+| `fake-comment <text>`, `expect-comment <text>` | Writes a comment of a person on the pull request of the fake provider, or checks that one contains the text. |
 | `fake-llm <file.json>` | Replaces the agent's model with scripted replies: a JSON array of `{"text", "calls": [{"name", "input"}], "stop"}`. The tools are real, so `cd` the shell into the script home first; script mode refuses an agent working directory outside it. |
 
 Scripts start in the terminal; `key ctrl+shift+h` opens Home.

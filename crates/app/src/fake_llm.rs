@@ -13,6 +13,20 @@ pub(crate) struct Scripted {
     replies: Arc<Mutex<VecDeque<Reply>>>,
 }
 
+static FOR_COMMANDS: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+// The commands of a UI script run in this process, where the variable cannot be set.
+pub(crate) fn set_for_commands(path: &Path) {
+    if let Ok(mut set) = FOR_COMMANDS.lock() {
+        *set = Some(path.to_owned());
+    }
+}
+
+pub(crate) fn for_commands() -> Option<std::path::PathBuf> {
+    let set = FOR_COMMANDS.lock().ok().and_then(|set| set.clone());
+    set.or_else(|| std::env::var_os("ARGUS_SCRIPTED_LLM").map(Into::into))
+}
+
 impl Scripted {
     pub(crate) fn load(path: &Path) -> Result<Self> {
         let text =

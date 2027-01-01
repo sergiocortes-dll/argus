@@ -269,7 +269,13 @@ Goal: the developer plans and sends one instruction; agents do the rest inside t
 - F18-4 ✅ A tasker splits large work among repositories without summarising it, and answers questions.
 - F18-5 ✅ An open pull request is described as a whole, unless somebody edited it.
 
-Next parts, in order: watching pull requests, training. Each starts when the one before is delivered.
+### Phase 19 — Factory v2, part 6: pull requests looked after
+- F19-1 ✅ A script looks at comments, checks and state once a minute, from the window or `argus pr watch`.
+- F19-2 ✅ Comments and failed checks go to the implementer, through the checks and both reviewers, and back to the pull request with an answer under each comment.
+- F19-3 ✅ Comments are data: only people of the repository move the agents, and whatever widens the work waits for the person.
+- F19-4 ✅ The person is told when it is ready or stuck. Argus never merges.
+
+Next part: training. Each starts when the one before is delivered.
 
 ### Later
 MCP client (`rmcp`), AI autocomplete, shareable themes, GitLab / Azure DevOps adapters.

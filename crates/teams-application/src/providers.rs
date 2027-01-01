@@ -69,6 +69,8 @@ pub trait RepoHost {
     fn review_comments(&self, repo: &str, number: &str) -> Result<Vec<crate::ReviewComment>>;
     fn reply(&self, repo: &str, number: &str, to: &crate::ReviewComment, body: &str) -> Result<()>;
     fn comment(&self, repo: &str, number: &str, body: &str) -> Result<()>;
+    fn pull_status(&self, repo: &str, number: &str) -> Result<crate::PullStatus>;
+    fn checks(&self, repo: &str, head: &str) -> Result<Vec<crate::Check>>;
     // Title and description.
     fn pull_request(&self, repo: &str, number: &str) -> Result<(String, String)>;
     fn update_pull_request(&self, repo: &str, number: &str, title: &str, body: &str) -> Result<()>;

@@ -1,0 +1,5 @@
+[
+  {
+    "text": "# Spec\nAdd the tip.\n\n# Plan\nOne line.\n\n<pull-request>\nTitle: add the tip\nAdds it.\n</pull-request>\n<replies>\n1: fixed: the tip is now called tip\n</replies>\n\nVerdict: pass"
+  }
+]

@@ -2,7 +2,8 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use teams_application::{
-    Credential, Grant, Hosts, Issue, PullRequest, RemoteRepo, Renewal, RepoHost, ReviewComment,
+    Check, CheckState, Credential, Grant, Hosts, Issue, PullRequest, PullState, PullStatus,
+    RemoteRepo, Renewal, RepoHost, ReviewComment,
 };
 use teams_domain::GitProvider;
 
@@ -211,21 +212,19 @@ impl RepoHost for Bitbucket {
     }
 
     fn review_comments(&self, repo: &str, n: &str) -> Result<Vec<ReviewComment>> {
-        let url = format!(
-            "{}/repositories/{}/{}/pullrequests/{}/comments?pagelen=100",
-            self.api,
-            self.workspace,
-            slug(repo)?,
-            number(n)?
-        );
-        let page: Value =
-            serde_json::from_str(&self.get(&url)?.body).context("unexpected Bitbucket answer")?;
-        Ok(page["values"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|c| c["deleted"] != true && c["resolution"].is_null())
-            .filter_map(|c| {
+        let mut next = Some(format!(
+            "{}/comments?pagelen=100",
+            self.pull_request_url(repo, n)?
+        ));
+        let mut found = Vec::new();
+        while let Some(url) = next.take() {
+            if !same_origin(&self.api, &url) {
+                bail!("Bitbucket sent a next page on another host");
+            }
+            let page: Value = serde_json::from_str(&self.get(&url)?.body)
+                .context("unexpected Bitbucket answer")?;
+            let open = |c: &&Value| c["deleted"] != true && c["resolution"].is_null();
+            found.extend(list(&page["values"]).filter(open).filter_map(|c| {
                 comment(
                     c["id"].to_string(),
                     &c["user"]["display_name"],
@@ -233,8 +232,59 @@ impl RepoHost for Bitbucket {
                     &c["inline"]["to"],
                     &c["content"]["raw"],
                 )
-            })
-            .collect())
+            }));
+            next = page["next"].as_str().map(str::to_string);
+        }
+        if !found.is_empty() {
+            // Only people of the workspace can write in a private repository.
+            let url = format!(
+                "{}/repositories/{}/{}",
+                self.api,
+                self.workspace,
+                slug(repo)?
+            );
+            let repository: Value = serde_json::from_str(&self.get(&url)?.body)
+                .context("unexpected Bitbucket answer")?;
+            for comment in &mut found {
+                comment.member = repository["is_private"] == true;
+            }
+        }
+        Ok(found)
+    }
+
+    fn pull_status(&self, repo: &str, n: &str) -> Result<PullStatus> {
+        let pull = self.read_pull_request(repo, n)?;
+        Ok(PullStatus {
+            state: match pull["state"].as_str() {
+                Some("OPEN") => PullState::Open,
+                Some("MERGED") => PullState::Merged,
+                _ => PullState::Closed,
+            },
+            head: text(&pull["source"]["commit"]["hash"]),
+            stamp: format!("{} {}", text(&pull["updated_on"]), pull["comment_count"]),
+        })
+    }
+
+    fn checks(&self, repo: &str, head: &str) -> Result<Vec<Check>> {
+        let url = format!(
+            "{}/repositories/{}/{}/commit/{}/statuses?pagelen=100",
+            self.api,
+            self.workspace,
+            slug(repo)?,
+            commit_id(head)?
+        );
+        let page: Value =
+            serde_json::from_str(&self.get(&url)?.body).context("unexpected Bitbucket answer")?;
+        let found = list(&page["values"]).map(|status| Check {
+            name: text(&status["name"]),
+            state: match status["state"].as_str() {
+                Some("SUCCESSFUL") => CheckState::Passed,
+                Some("INPROGRESS") => CheckState::Running,
+                _ => CheckState::Failed,
+            },
+            output: text(&status["description"]),
+        });
+        Ok(found.collect())
     }
 
     fn reply(&self, repo: &str, n: &str, to: &ReviewComment, body: &str) -> Result<()> {
@@ -437,7 +487,24 @@ fn comment(
         path: path.as_str().map(str::to_owned),
         line: line.as_u64(),
         body,
+        member: false,
     })
+}
+
+fn list(value: &Value) -> impl Iterator<Item = &Value> {
+    value.as_array().into_iter().flatten()
+}
+
+fn commit_id(head: &str) -> Result<&str> {
+    if head.is_empty() || !head.chars().all(|c| c.is_ascii_hexdigit()) {
+        bail!("{head:?} is not a commit");
+    }
+    Ok(head)
+}
+
+fn tail(text: &str, length: usize) -> String {
+    let skip = text.chars().count().saturating_sub(length);
+    text.chars().skip(skip).collect()
 }
 
 fn text(value: &Value) -> String {
@@ -472,6 +539,36 @@ impl GitHub {
 
     fn json(&self, url: &str) -> Result<Value> {
         serde_json::from_str(&self.get(url)?.body).context("unexpected GitHub answer")
+    }
+
+    fn pages(&self, url: &str) -> Result<Vec<Value>> {
+        let mut found = Vec::new();
+        let mut next = Some(url.to_string());
+        while let Some(url) = next.take() {
+            if !same_origin(&self.api, &url) {
+                bail!("GitHub sent a next page on another host");
+            }
+            let page = self.get(&url)?;
+            let items: Vec<Value> =
+                serde_json::from_str(&page.body).context("unexpected GitHub answer")?;
+            found.extend(items);
+            next = next_link(page.link.as_deref());
+        }
+        Ok(found)
+    }
+
+    // The log of the job when the token may read it, or what the check says of itself.
+    fn failure(&self, base: &str, run: &Value) -> String {
+        let log = self.get(&format!("{base}/actions/jobs/{}/logs", run["id"]));
+        let text = match log {
+            Ok(log) => log.body,
+            Err(_) => {
+                let output = &run["output"];
+                let parts = [&output["title"], &output["summary"], &output["text"]];
+                parts.map(text).join("\n")
+            }
+        };
+        tail(text.trim(), 6000)
     }
 }
 
@@ -522,51 +619,70 @@ impl RepoHost for GitHub {
         let base = format!("{}/repos/{}/{}", self.api, self.workspace, slug(repo)?);
         let n = number(n)?;
         let mut found = Vec::new();
-        for review in self
-            .json(&format!("{base}/pulls/{n}/reviews?per_page=100"))?
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|item| item["user"]["type"] != "Bot")
-        {
-            found.extend(comment(
-                format!("review-{}", review["id"]),
-                &review["user"]["login"],
-                &Value::Null,
-                &Value::Null,
-                &review["body"],
-            ));
+        for (kind, path) in [
+            ("review", format!("pulls/{n}/reviews")),
+            ("inline", format!("pulls/{n}/comments")),
+            ("issue", format!("issues/{n}/comments")),
+        ] {
+            let items = self.pages(&format!("{base}/{path}?per_page=100"))?;
+            let people = items.iter().filter(|item| item["user"]["type"] != "Bot");
+            found.extend(people.filter_map(|item| {
+                let id = format!("{kind}-{}", item["id"]);
+                let author = &item["user"]["login"];
+                let mut made = comment(id, author, &item["path"], &item["line"], &item["body"])?;
+                let role = item["author_association"].as_str().unwrap_or_default();
+                made.member = matches!(role, "OWNER" | "MEMBER" | "COLLABORATOR");
+                Some(made)
+            }));
         }
-        for c in self
-            .json(&format!("{base}/pulls/{n}/comments?per_page=100"))?
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|item| item["user"]["type"] != "Bot")
-        {
-            found.extend(comment(
-                format!("inline-{}", c["id"]),
-                &c["user"]["login"],
-                &c["path"],
-                &c["line"],
-                &c["body"],
-            ));
-        }
-        for c in self
-            .json(&format!("{base}/issues/{n}/comments?per_page=100"))?
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|item| item["user"]["type"] != "Bot")
-        {
-            found.extend(comment(
-                format!("issue-{}", c["id"]),
-                &c["user"]["login"],
-                &Value::Null,
-                &Value::Null,
-                &c["body"],
-            ));
-        }
+        Ok(found)
+    }
+
+    fn pull_status(&self, repo: &str, n: &str) -> Result<PullStatus> {
+        let pull = self.json(&self.pull_request_url(repo, n)?)?;
+        Ok(PullStatus {
+            state: match (pull["merged"] == true, pull["state"] == "open") {
+                (true, _) => PullState::Merged,
+                (false, true) => PullState::Open,
+                (false, false) => PullState::Closed,
+            },
+            head: text(&pull["head"]["sha"]),
+            stamp: text(&pull["updated_at"]),
+        })
+    }
+
+    fn checks(&self, repo: &str, head: &str) -> Result<Vec<Check>> {
+        let base = format!("{}/repos/{}/{}", self.api, self.workspace, slug(repo)?);
+        let head = commit_id(head)?;
+        let runs = self.json(&format!("{base}/commits/{head}/check-runs?per_page=100"))?;
+        let mut found: Vec<Check> = list(&runs["check_runs"])
+            .map(|run| {
+                let state = match run["conclusion"].as_str() {
+                    None => CheckState::Running,
+                    Some("success" | "neutral" | "skipped") => CheckState::Passed,
+                    Some(_) => CheckState::Failed,
+                };
+                let output = match state {
+                    CheckState::Failed => self.failure(&base, run),
+                    _ => String::new(),
+                };
+                Check {
+                    name: text(&run["name"]),
+                    state,
+                    output,
+                }
+            })
+            .collect();
+        let old = self.json(&format!("{base}/commits/{head}/status?per_page=100"))?;
+        found.extend(list(&old["statuses"]).map(|status| Check {
+            name: text(&status["context"]),
+            state: match status["state"].as_str() {
+                Some("success") => CheckState::Passed,
+                Some("pending") => CheckState::Running,
+                _ => CheckState::Failed,
+            },
+            output: text(&status["description"]),
+        }));
         Ok(found)
     }
 
@@ -867,7 +983,9 @@ mod tests {
                 ok(
                     r#"[{"id":55,"user":{"login":"ana"},"path":"src/a.rs","line":4,"body":"rename"}]"#,
                 ),
-                ok(r#"[{"user":{"login":"cy"},"body":"looks close"}]"#),
+                ok(
+                    r#"[{"user":{"login":"cy"},"author_association":"MEMBER","body":"looks close"}]"#,
+                ),
             ]
         });
         let host = github(&base);
@@ -890,6 +1008,8 @@ mod tests {
         );
         assert!(host.review_comments("api", "3/../x").is_err());
         assert_eq!(comments[1].id, "inline-55");
+        let members: Vec<bool> = comments.iter().map(|c| c.member).collect();
+        assert_eq!(members, [false, false, true]);
     }
 
     #[test]
@@ -907,6 +1027,7 @@ mod tests {
             path: Some("src/a.rs".into()),
             line: Some(4),
             body: "rename".into(),
+            member: true,
         };
         host.reply("api", "3", &to, "Done.").unwrap();
         let sent = requests.recv().unwrap();
@@ -959,6 +1080,63 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Value>(&sent.body).unwrap(),
             json!({"content": {"raw": "Done."}})
+        );
+    }
+
+    #[test]
+    fn the_state_and_the_checks_of_a_pull_request_are_read() {
+        let (base, requests) = serve(|_| {
+            vec![
+                ok(r#"{"state":"open","merged":false,"updated_at":"t1","head":{"sha":"ab12"}}"#),
+                ok(
+                    r#"{"check_runs":[{"id":1,"name":"test","status":"completed","conclusion":"failure","output":{}},{"id":2,"name":"lint","status":"in_progress","conclusion":null}]}"#,
+                ),
+                ok("line 1\nassertion failed"),
+                ok(r#"{"statuses":[{"context":"old-ci","state":"success","description":"fine"}]}"#),
+                ok(r#"{"state":"closed","merged":true,"head":{"sha":"ab12"}}"#),
+            ]
+        });
+        let host = github(&base);
+        let status = host.pull_status("api", "3").unwrap();
+        assert_eq!(
+            (status.state, status.head.as_str()),
+            (PullState::Open, "ab12")
+        );
+        let checks = host.checks("api", &status.head).unwrap();
+        let states: Vec<CheckState> = checks.iter().map(|check| check.state).collect();
+        assert_eq!(
+            states,
+            [CheckState::Failed, CheckState::Running, CheckState::Passed]
+        );
+        assert_eq!(checks[0].output, "line 1\nassertion failed");
+        let lines: Vec<String> = requests.try_iter().map(|request| request.line).collect();
+        assert_eq!(lines[2], "GET /repos/acme/api/actions/jobs/1/logs HTTP/1.1");
+        assert!(host.checks("api", "../x").is_err());
+        assert_eq!(
+            host.pull_status("api", "3").unwrap().state,
+            PullState::Merged
+        );
+
+        let (base, _requests) = serve(|_| {
+            vec![
+                ok(
+                    r#"{"state":"DECLINED","updated_on":"t","comment_count":2,"source":{"commit":{"hash":"ab12"}}}"#,
+                ),
+                ok(
+                    r#"{"values":[{"name":"build","state":"FAILED","description":"3 tests failed"}]}"#,
+                ),
+            ]
+        });
+        let host = bitbucket(&base);
+        let status = host.pull_status("ark_db", "9").unwrap();
+        assert_eq!(
+            (status.state, status.stamp.as_str()),
+            (PullState::Closed, "t 2")
+        );
+        let checks = host.checks("ark_db", "ab12").unwrap();
+        assert_eq!(
+            (checks[0].state, checks[0].output.as_str()),
+            (CheckState::Failed, "3 tests failed")
         );
     }
 
@@ -1018,6 +1196,7 @@ mod tests {
             path: None,
             line: None,
             body: "fix null".into(),
+            member: true,
         };
         host.reply("ark_db", "9", &to, "Done.").unwrap();
         let sent = requests.recv().unwrap();
@@ -1055,6 +1234,7 @@ mod tests {
                 ok(
                     r#"{"values":[{"user":{"display_name":"Ana"},"content":{"raw":"fix null"},"inline":{"path":"a.cs","to":9}},{"user":{"display_name":"Bo"},"content":{"raw":"done"},"resolution":{"type":"resolved"}},{"user":{"display_name":"Cy"},"content":{"raw":"x"},"deleted":true}]}"#,
                 ),
+                ok(r#"{"is_private":true}"#),
             ]
         });
         let host = bitbucket(&base);
@@ -1075,6 +1255,7 @@ mod tests {
             (comments[0].author.as_str(), comments[0].line),
             ("Ana", Some(9))
         );
+        assert!(comments[0].member);
     }
 
     #[test]

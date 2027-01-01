@@ -1,4 +1,6 @@
 description = "One implementer plans and builds a change in a folder and two reviewers check it; you approve the plan and the result."
+# After the delivery Argus reads the comments and checks of the pull request, and the team answers them without asking you.
+watch = true
 
 [[inputs]]
 name = "workdir"

@@ -6,8 +6,8 @@ pub use definition::{
     AgentStep, Input, Pipeline, Review, Stage, Step, discover, find, parse, pipelines_dir,
 };
 pub use run::{
-    Call, Claim, Decision, Executor, Record, RunStore, State, Status, StepResult, advance, approve,
-    reject, reopen, retry, start,
+    Answer, Call, Claim, Decision, Executor, Record, Reply, RunStore, State, Status, StepResult,
+    advance, approve, reject, reopen, replies, retry, start,
 };
 pub use template::render;
 

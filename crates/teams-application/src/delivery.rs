@@ -22,6 +22,91 @@ pub struct ReviewComment {
     pub path: Option<String>,
     pub line: Option<u64>,
     pub body: String,
+    // Written by someone who may change the repository.
+    pub member: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullState {
+    Open,
+    Merged,
+    Closed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullStatus {
+    pub state: PullState,
+    pub head: String,
+    // Changes when somebody writes, pushes or edits.
+    pub stamp: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckState {
+    Running,
+    Passed,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Check {
+    pub name: String,
+    pub state: CheckState,
+    // The end of its output, when it failed and the host gives it.
+    pub output: String,
+}
+
+// The pull request of a team repository, to look at it again and again.
+pub struct Watched {
+    host: Box<dyn crate::RepoHost>,
+    slug: String,
+    number: String,
+}
+
+pub fn watch(
+    store: &impl TeamStore,
+    credentials: &impl Credentials,
+    hosts: &impl Hosts,
+    team: &TeamName,
+    repo: &str,
+    number: &str,
+) -> Result<Watched> {
+    let (_, loaded) = open_team(store, team)?;
+    let repository = loaded
+        .repositories()
+        .iter()
+        .find(|r| r.name.as_str() == repo)
+        .with_context(|| format!("team {team} has no repository {repo}"))?;
+    Ok(Watched {
+        host: host_for(&loaded, credentials, hosts)?,
+        slug: repo_name_from_url(&repository.url)
+            .unwrap_or(repo)
+            .to_string(),
+        number: number.to_string(),
+    })
+}
+
+impl Watched {
+    pub fn status(&self) -> Result<PullStatus> {
+        self.host.pull_status(&self.slug, &self.number)
+    }
+
+    pub fn comments(&self) -> Result<Vec<ReviewComment>> {
+        let mut comments = self.host.review_comments(&self.slug, &self.number)?;
+        comments.retain(|c| !c.body.contains(REPLY_MARK));
+        Ok(comments)
+    }
+
+    pub fn checks(&self, head: &str) -> Result<Vec<Check>> {
+        self.host.checks(&self.slug, head)
+    }
+
+    pub fn reply(&self, to: &ReviewComment, body: &str) -> Result<()> {
+        // Nobody is called by name on behalf of an agent.
+        let body = body.trim().replace('@', "@\u{200b}");
+        let body = format!("{body}\n\n{REPLY_MARK}");
+        self.host.reply(&self.slug, &self.number, to, &body)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,49 +191,14 @@ pub fn fetch_review(
     repo: &str,
     number: &str,
 ) -> Result<Vec<ReviewComment>> {
-    let (_, loaded) = open_team(store, team)?;
-    let repository = loaded
-        .repositories()
-        .iter()
-        .find(|r| r.name.as_str() == repo)
-        .with_context(|| format!("team {team} has no repository {repo}"))?;
     let number = number.trim().trim_start_matches('#');
     if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) {
         bail!("{number:?} is not a pull request number");
     }
-    let slug = repo_name_from_url(&repository.url).unwrap_or(repo);
-    let mut comments = host_for(&loaded, credentials, hosts)?.review_comments(slug, number)?;
-    comments.retain(|c| !c.body.contains(REPLY_MARK));
-    Ok(comments)
+    watch(store, credentials, hosts, team, repo, number)?.comments()
 }
 
 pub const REPLY_MARK: &str = "<!-- argus -->";
-
-#[allow(clippy::too_many_arguments)]
-pub fn reply_review(
-    store: &impl TeamStore,
-    credentials: &impl Credentials,
-    hosts: &impl Hosts,
-    team: &TeamName,
-    repo: &str,
-    number: &str,
-    comments: &[ReviewComment],
-    body: &str,
-) -> Result<usize> {
-    let (_, loaded) = open_team(store, team)?;
-    let repository = loaded
-        .repositories()
-        .iter()
-        .find(|r| r.name.as_str() == repo)
-        .with_context(|| format!("team {team} has no repository {repo}"))?;
-    let slug = repo_name_from_url(&repository.url).unwrap_or(repo);
-    let host = host_for(&loaded, credentials, hosts)?;
-    let body = format!("{}\n\n{REPLY_MARK}", body.trim());
-    for comment in comments {
-        host.reply(slug, number, comment, &body)?;
-    }
-    Ok(comments.len())
-}
 
 const WRITTEN: &str = "<!-- argus:";
 
@@ -519,22 +569,12 @@ mod tests {
     #[test]
     fn replies_carry_the_mark() {
         let (store, _, credentials, hosts, team, _) = team_with_worktree();
-        let comments = fetch_review(&store, &credentials, &hosts, &team, "api", "4").unwrap();
-        let sent = reply_review(
-            &store,
-            &credentials,
-            &hosts,
-            &team,
-            "api",
-            "4",
-            &comments,
-            "Addressed in abc.",
-        )
-        .unwrap();
-        assert_eq!(sent, 1);
+        let pull = watch(&store, &credentials, &hosts, &team, "api", "4").unwrap();
+        let comments = pull.comments().unwrap();
+        pull.reply(&comments[0], "Ask @ana.").unwrap();
         let replies = hosts.replies.lock().unwrap();
         assert_eq!(replies[0].0, "inline-1");
-        assert_eq!(replies[0].1, format!("Addressed in abc.\n\n{REPLY_MARK}"));
+        assert_eq!(replies[0].1, format!("Ask @\u{200b}ana.\n\n{REPLY_MARK}"));
     }
 
     #[test]
@@ -546,6 +586,7 @@ mod tests {
             path: None,
             line: None,
             body: format!("Addressed.\n\n{REPLY_MARK}"),
+            member: true,
         });
         let comments = fetch_review(&store, &credentials, &hosts, &team, "api", "4").unwrap();
         assert_eq!(

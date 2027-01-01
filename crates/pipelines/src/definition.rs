@@ -70,6 +70,8 @@ pub struct Pipeline {
     pub inputs: Vec<Input>,
     pub stages: Vec<Stage>,
     pub reply_on_review: bool,
+    // Whether Argus looks after the pull request on its own once it is delivered.
+    pub watch: bool,
 }
 
 impl Stage {
@@ -105,6 +107,8 @@ struct File {
     stages: Vec<StageFile>,
     #[serde(default = "yes")]
     reply_on_review: bool,
+    #[serde(default)]
+    watch: bool,
 }
 
 fn yes() -> bool {
@@ -287,6 +291,7 @@ pub fn parse(name: &str, text: &str) -> Result<Pipeline> {
         inputs: file.inputs,
         stages,
         reply_on_review: file.reply_on_review,
+        watch: file.watch,
     })
 }
 
